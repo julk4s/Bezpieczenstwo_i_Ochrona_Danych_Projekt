@@ -1,0 +1,37 @@
+# Serwer tożsamości Keycloak + testowa skrzynka pocztowa dla aplikacji „Kierunek na Studia”.
+# Uruchomienie:  docker compose up -d     (wymaga pliku .env – wzór w .env.example)
+# Panel administratora Keycloak: http://localhost:8180/admin
+# Skrzynka z e-mailami (np. reset hasła): http://localhost:8025
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    # start-dev = tryb deweloperski (HTTP, wbudowana baza H2). Na produkcji: `start` + HTTPS + PostgreSQL.
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?Ustaw KC_ADMIN_PASSWORD w pliku .env}
+      KC_HEALTH_ENABLED: "true"
+      # Wartości wstawiane w miejsce ${...} w keycloak/realm-kns.json podczas importu
+      # oraz w keycloak/themes/kns/login/theme.properties
+      KNS_CLIENT_SECRET: ${KNS_CLIENT_SECRET:?Ustaw KNS_CLIENT_SECRET w pliku .env}
+      APP_URL: ${APP_URL:-http://localhost:8000}
+    ports:
+      # Port dostępny tylko z tego komputera (nie z całej sieci lokalnej)
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./keycloak/realm-kns.json:/opt/keycloak/data/import/realm-kns.json:ro
+      - ./keycloak/themes/kns:/opt/keycloak/themes/kns:ro
+      - keycloak-db:/opt/keycloak/data
+    depends_on:
+      - mailpit
+
+  # Lokalny serwer SMTP, który przechwytuje wszystkie wiadomości (nic nie wychodzi do internetu).
+  # Na produkcji zastąp go prawdziwym serwerem SMTP w ustawieniach realmu (Realm settings → Email).
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    ports:
+      - "127.0.0.1:8025:8025"   # interfejs WWW skrzynki
+    # port SMTP 1025 dostępny tylko w sieci Dockera (dla Keycloaka)
+
+volumes:
+  keycloak-db:

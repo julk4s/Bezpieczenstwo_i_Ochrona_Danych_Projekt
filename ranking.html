@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -68,7 +68,7 @@
         <header class="page-head">
           <p class="eyebrow">Zestawienia</p>
           <h1 class="page-title">Rankingi uczelni i kierunków</h1>
-          <p class="lead">Porównaj najpopularniejsze kierunki, największe uczelnie oraz oceny dodane lokalnie przez użytkowników.</p>
+          <p class="lead">Porównaj najpopularniejsze kierunki, największe uczelnie oraz opinie zarejestrowanych użytkowników.</p>
         </header>
 
         <div class="alert data-alert" role="status" hidden></div>
@@ -100,23 +100,29 @@
             <div>
               <p class="eyebrow">Twoja opinia</p>
               <h2 class="card-title">Oceń uczelnię i kierunek</h2>
-              <p class="card-sub">Oceny są zapisywane wyłącznie lokalnie w tej przeglądarce.</p>
+              <p class="card-sub">Opinia zostanie przypisana do Twojego konta. Możesz ją później usunąć na stronie <a class="link-btn" href="moje-konto.html">Moje konto</a>.</p>
             </div>
             <svg class="icon star-outline"><use href="#i-star"/></svg>
           </div>
 
-          <form class="rating-form" id="rating-form" novalidate>
+          <!-- Widoczne dla niezalogowanych -->
+          <div class="rating-gate" id="rating-gate" hidden>
+            <span class="empty-icon"><svg class="icon"><use href="#i-star"/></svg></span>
+            <p class="empty-title">Zaloguj się, aby dodać opinię</p>
+            <p class="empty-text">Opinie mogą dodawać tylko zarejestrowani użytkownicy, dzięki temu każda ocena ma swojego autora.</p>
+            <div class="rating-gate-actions">
+              <a class="btn btn-primary" href="/auth/login?next=/ranking.html">Zaloguj się</a>
+              <a class="btn btn-outline" href="/auth/register?next=/ranking.html">Załóż konto</a>
+            </div>
+          </div>
+          <p class="rating-gate rating-offline" id="rating-offline" hidden>
+            Dodawanie opinii wymaga uruchomionego backendu (<code>python backend/app.py</code>) i otwarcia strony pod adresem <code>http://localhost:8000</code>.
+          </p>
+
+          <form class="rating-form" id="rating-form" novalidate hidden>
+            <p class="rating-author">Opinia zostanie opublikowana jako <strong id="rating-author-name"></strong>.</p>
+            <p class="auth-message" id="r-message" role="alert" hidden></p>
             <div class="form-grid">
-              <div class="field">
-                <label for="r-name">Imię i Nazwisko</label>
-                <input id="r-name" name="name" type="text" placeholder="Jan Nowak" required minlength="2" />
-                <p class="error" data-error-for="r-name"></p>
-              </div>
-              <div class="field">
-                <label for="r-email">E-mail *</label>
-                <input id="r-email" name="email" type="email" placeholder="nazwa@domena.pl" required />
-                <p class="error" data-error-for="r-email"></p>
-              </div>
               <div class="field">
                 <label for="r-city">Miasto *</label>
                 <input id="r-city" name="city" type="text" list="r-city-options" placeholder="Wpisz lub wybierz miasto" required />
@@ -182,7 +188,7 @@
               <br>
               <span class="hint">Wymagane pola oznaczono *</span>
             </div>
-            <p class="success" id="r-success" role="status" hidden>Dziękujemy! Twoja ocena została zapisana lokalnie.</p>
+            <p class="success" id="r-success" role="status" hidden>Dziękujemy! Opinia została dodana do Twojego konta. Znajdziesz ją na stronie <a class="link-btn" href="moje-konto.html">Moje konto</a>.</p>
           </form>
         </article>
       </div>
@@ -226,6 +232,6 @@
     </div>
   </template>
 
-  <script src="scrypt.js" defer></script>
+  <script src="scrypt.js?v=6" defer></script>
 </body>
 </html>

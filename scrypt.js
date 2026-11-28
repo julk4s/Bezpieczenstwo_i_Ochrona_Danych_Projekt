@@ -1,7 +1,6 @@
 "use strict";
 
 const DATA_URL = "dane_studenci.json";
-const RATINGS_KEY = "kns_ratings_v1";
 const PAGE_SIZE = 10;
 
 const state = {
@@ -15,6 +14,8 @@ const state = {
   mapTab: "woj",
   selectedRegion: null,
   rating: 0,
+  opinions: [],             // opinie wszystkich użytkowników (z backendu)
+  opinionsStatus: "loading", // loading | ok | offline
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -403,9 +404,50 @@ function renderRegionDetail(group) {
     </ul>`;
 }
 
-const getRatings = () => {
-  try { return JSON.parse(localStorage.getItem(RATINGS_KEY)) || []; } catch { return []; }
+/* ---------- Opinie (backend /api/opinions) ---------- */
+
+// Ocena zawsze jako liczba całkowita 1–5, niezależnie od tego, co przyszło z sieci
+const safeRating = (value) => Math.min(5, Math.max(1, Math.trunc(Number(value)) || 1));
+
+const formatDate = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("pl-PL");
 };
+
+// Wspólny wygląd opinii (ranking i strona „Moje konto”). Wszystkie teksty przez escapeHtml.
+function opinionMarkup(o, { mine = false } = {}) {
+  const rating = safeRating(o.rating);
+  const footer = mine
+    ? `<div class="opinion-footer">
+         <p class="rank-meta">${escapeHtml(o.status)} · dodano ${escapeHtml(formatDate(o.created_at))}</p>
+         <button type="button" class="btn btn-outline btn-sm btn-danger" data-delete-opinion="${Number(o.id)}">
+           <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Usuń
+         </button>
+       </div>`
+    : `<p class="rank-meta">${escapeHtml(o.author)} · ${escapeHtml(o.status)} · ${escapeHtml(formatDate(o.created_at))}</p>`;
+  return `<li class="rating-entry">
+      <header>
+        <div><strong>${escapeHtml(o.uni)}</strong><p class="rank-meta">${escapeHtml(o.major)} · ${escapeHtml(o.degree)} · ${escapeHtml(o.city)}</p></div>
+        <span class="stars-static" role="img" aria-label="Ocena ${rating} na 5">${"★".repeat(rating)}${"☆".repeat(5 - rating)}</span>
+      </header>
+      <p class="opinion-text">${escapeHtml(o.opinion)}</p>
+      ${footer}
+    </li>`;
+}
+
+async function loadOpinions() {
+  try {
+    const res = await fetch("/api/opinions", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.opinions = Array.isArray(data.opinions) ? data.opinions : [];
+    state.opinionsStatus = "ok";
+  } catch {
+    state.opinions = [];
+    state.opinionsStatus = "offline";
+  }
+  if (state.rankTab === "ratings") renderRanking();
+}
 
 function initRanking() {
   $$("[data-rank-tab]").forEach((btn) =>
@@ -440,23 +482,19 @@ function renderRanking() {
     if (emptyTitle) emptyTitle.textContent = "Brak danych do utworzenia rankingu";
     if (emptyText) emptyText.textContent = "Ranking zostanie obliczony automatycznie po dodaniu JSON-u.";
   } else {
-    if ($("#rank-eyebrow")) $("#rank-eyebrow").textContent = "Lokalnie";
-    if ($("#rank-title")) $("#rank-title").textContent = "Oceny użytkowników";
-    const ratings = getRatings().slice().reverse();
-    html = ratings
-      .map(
-        (r) => `<li class="rating-entry">
-          <header>
-            <div><strong>${escapeHtml(r.uni)}</strong><p class="rank-meta">${escapeHtml(r.major)} · ${escapeHtml(r.degree)} · ${escapeHtml(r.city)}</p></div>
-            <span class="stars-static" aria-label="Ocena ${r.rating} na 5">${"★".repeat(r.rating)}${"☆".repeat(5 - r.rating)}</span>
-          </header>
-          <p>${escapeHtml(r.opinion)}</p>
-          <p class="rank-meta">${escapeHtml(r.name)} · ${escapeHtml(r.status)} · ${new Date(r.date).toLocaleDateString("pl-PL")}</p>
-        </li>`
-      )
-      .join("");
-    if (emptyTitle) emptyTitle.textContent = "Brak ocen";
-    if (emptyText) emptyText.textContent = "Dodaj pierwszą ocenę za pomocą formularza poniżej.";
+    if ($("#rank-eyebrow")) $("#rank-eyebrow").textContent = "Społeczność";
+    if ($("#rank-title")) $("#rank-title").textContent = "Opinie użytkowników";
+    html = state.opinions.map((o) => opinionMarkup(o)).join("");
+    if (state.opinionsStatus === "offline") {
+      if (emptyTitle) emptyTitle.textContent = "Opinie są niedostępne";
+      if (emptyText) emptyText.textContent = "Uruchom backend (python backend/app.py) i otwórz stronę pod adresem http://localhost:8000.";
+    } else if (state.opinionsStatus === "loading") {
+      if (emptyTitle) emptyTitle.textContent = "Wczytywanie opinii…";
+      if (emptyText) emptyText.textContent = "";
+    } else {
+      if (emptyTitle) emptyTitle.textContent = "Brak opinii";
+      if (emptyText) emptyText.textContent = "Dodaj pierwszą opinię za pomocą formularza poniżej.";
+    }
   }
 
   list.innerHTML = html;
@@ -527,12 +565,15 @@ function initRatingForm() {
     opinion.addEventListener("input", () => { counter.textContent = `${opinion.value.length}/500`; });
   }
 
-  form.addEventListener("submit", (e) => {
+  // Pola odpowiedzi serwera -> identyfikatory pól formularza
+  const SERVER_FIELDS = { city: "r-city", uni: "r-uni", major: "r-major", degree: "r-deg", rating: "stars", status: "status", opinion: "r-opinion", terms: "r-terms" };
+  const submitBtn = form.querySelector('button[type="submit"]');
+
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if ($("#r-success")) $("#r-success").hidden = true;
+    showMessage("r-message", "");
     const data = {
-      name: ($("#r-name")?.value || "").trim(),
-      email: ($("#r-email")?.value || "").trim(),
       city: city.value,
       uni: uni.value,
       major: major.value,
@@ -540,16 +581,15 @@ function initRatingForm() {
       rating: state.rating,
       status: (form.querySelector('input[name="status"]:checked') || {}).value || "",
       opinion: opinion ? opinion.value.trim() : "",
-      date: new Date().toISOString(),
+      terms: Boolean($("#r-terms")?.checked),
     };
 
     const cityRecords = state.records.filter((r) => normaliseValue(r.miasto) === normaliseValue(data.city));
     const universityRecords = cityRecords.filter((r) => r.uczelnia === data.uni);
     const majorRecords = universityRecords.filter((r) => r.kierunek === data.major);
 
+    // Walidacja w przeglądarce = wygoda użytkownika; tę samą walidację wykonuje serwer.
     const errors = {
-      "r-name": data.name.length < 2 ? "Podaj imię lub pseudonim (min. 2 znaki)." : "",
-      "r-email": !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) ? "Podaj poprawny adres e-mail." : "",
       "r-city": !data.city ? (state.loaded ? "Wybierz miasto." : "Brak danych – dodaj plik JSON, aby wybrać miasto.") : !cityRecords.length ? "Wybierz miasto dostępne na liście." : "",
       "r-uni": !data.uni ? "Wybierz uczelnię." : !universityRecords.length ? "Wybierz uczelnię związaną z podanym miastem." : "",
       "r-major": !data.major ? "Wybierz kierunek." : !majorRecords.length ? "Wybierz kierunek dostępny na tej uczelni." : "",
@@ -557,25 +597,58 @@ function initRatingForm() {
       stars: !data.rating ? "Wybierz ocenę od 1 do 5." : "",
       status: !data.status ? "Wybierz swój status." : "",
       "r-opinion": data.opinion.length < 20 ? "Opinia musi mieć minimum 20 znaków." : "",
-      "r-terms": !$("#r-terms")?.checked ? "Musisz zaakceptować zasady publikowania opinii." : "",
+      "r-terms": !data.terms ? "Musisz zaakceptować zasady publikowania opinii." : "",
     };
-    Object.entries(errors).forEach(([k, msg]) => setError(k, msg));
-
-    const firstInvalid = Object.keys(errors).find((k) => errors[k]);
-    if (firstInvalid) {
+    const focusFirstError = (errs) => {
+      const firstInvalid = Object.keys(errs).find((k) => errs[k]);
+      if (!firstInvalid) return false;
       const el = firstInvalid === "status"
         ? form.querySelector('input[name="status"]')
         : firstInvalid === "stars"
           ? $("#stars button")
           : document.getElementById(firstInvalid);
       if (el) el.focus();
+      return true;
+    };
+    Object.entries(errors).forEach(([k, msg]) => setError(k, msg));
+    if (focusFirstError(errors)) return;
+
+    if (submitBtn) submitBtn.disabled = true;
+    let res, body = {};
+    try {
+      res = await fetch("/api/opinions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(data),
+      });
+      body = await res.json().catch(() => ({}));
+    } catch {
+      showMessage("r-message", "Nie udało się połączyć z serwerem. Spróbuj ponownie.");
       return;
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
 
-    const { email, ...publicData } = data;
-    const ratings = getRatings();
-    ratings.push(publicData);
-    localStorage.setItem(RATINGS_KEY, JSON.stringify(ratings));
+    if (res.status === 401) {
+      showMessage("r-message", "Sesja wygasła. Zaloguj się ponownie, aby dodać opinię.");
+      authState = { status: "out", user: null };
+      updateAuthHeader();
+      renderRatingGate();
+      return;
+    }
+    if (res.status === 400 && body.errors) {
+      const serverErrors = {};
+      Object.entries(body.errors).forEach(([field, msg]) => { serverErrors[SERVER_FIELDS[field] || field] = String(msg); });
+      Object.entries(serverErrors).forEach(([k, msg]) => setError(k, msg));
+      showMessage("r-message", body.error || "Popraw błędy w formularzu.");
+      focusFirstError(serverErrors);
+      return;
+    }
+    if (!res.ok) {
+      showMessage("r-message", body.error || "Nie udało się zapisać opinii. Spróbuj ponownie.");
+      return;
+    }
 
     form.reset();
     state.rating = 0;
@@ -585,8 +658,19 @@ function initRatingForm() {
     refreshUnis();
     refreshMajors();
     if ($("#r-success")) $("#r-success").hidden = false;
-    if (state.rankTab === "ratings") renderRanking();
+    loadOpinions();
   });
+}
+
+// Formularz opinii tylko dla zalogowanych; pozostali widzą zaproszenie do logowania
+function renderRatingGate() {
+  const form = $("#rating-form");
+  if (!form) return;
+  const s = authState.status;
+  form.hidden = s !== "in";
+  if ($("#rating-gate")) $("#rating-gate").hidden = s !== "out";
+  if ($("#rating-offline")) $("#rating-offline").hidden = s !== "offline";
+  if (s === "in" && $("#rating-author-name")) $("#rating-author-name").textContent = authState.user?.username || "";
 }
 
 function setError(key, msg) {
@@ -812,59 +896,67 @@ function initMapModule() {
   else mapObject.addEventListener('load', attachMapEvents, { once: true });
 }
 
-/* ---------- Logowanie / rejestracja (wersja prosta, bez backendu) ----------
- * Konta zapisywane są tylko w tej przeglądarce (localStorage).
- * Wersja tymczasowa – w kolejnym etapie zastąpi ją backend.
+/* ---------- Logowanie (Keycloak przez backend – wzorzec BFF) ----------
+ * Logowanie i rejestracja odbywają się w Keycloaku (OpenID Connect, Authorization Code + PKCE).
+ * Przeglądarka nie widzi haseł ani tokenów – backend trzyma sesję i ustawia ciasteczko HttpOnly.
+ * Ten skrypt pyta tylko /api/me, kto jest zalogowany.
  */
-const USERS_KEY = "kns_users_v1";
-const SESSION_KEY = "kns_session_v1";
-
-const readJson = (key, fallback) => {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+// Dawne dane z localStorage: konta z hasłami jawnym tekstem i niepodpisane, lokalne oceny
+const LEGACY_STORAGE_KEYS = ["kns_users_v1", "kns_session_v1", "kns_ratings_v1"];
+const AUTH_NOTICES = {
+  wylogowano: { text: "Wylogowano.", success: true },
+  blad: { text: "Logowanie nie powiodło się. Spróbuj ponownie.", success: false },
 };
-const getUsers = () => readJson(USERS_KEY, []);
-const getLoggedEmail = () => readJson(SESSION_KEY, null);
+// Komunikaty strony konta po powrocie z formularza Keycloak (?akcja=...) – stała lista, parametr nie jest wyświetlany
+const ACCOUNT_NOTICES = {
+  "haslo-ok": { text: "Hasło zostało zmienione.", success: true },
+  "dane-ok": { text: "Dane konta zostały zaktualizowane.", success: true },
+  anulowano: { text: "Anulowano – nic nie zostało zmienione.", success: true },
+  blad: { text: "Nie udało się wykonać operacji. Spróbuj ponownie.", success: false },
+};
+let authState = { status: "unknown", user: null };
 
-function setLoggedEmail(email) {
+async function fetchAuthState() {
   try {
-    if (email) localStorage.setItem(SESSION_KEY, JSON.stringify(email));
-    else localStorage.removeItem(SESSION_KEY);
-  } catch {}
+    const res = await fetch("/api/me", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data.authenticated ? { status: "in", user: data.user || {} } : { status: "out", user: null };
+  } catch {
+    return { status: "offline", user: null };
+  }
 }
 
-const sameText = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
-
-// Nazwa wyświetlana zalogowanego użytkownika: "Imię Nazwisko (nazwa)" lub sam e-mail
-function loggedUserLabel() {
-  const email = getLoggedEmail();
-  if (!email) return "";
-  const user = getUsers().find((u) => sameText(u.email, email));
-  if (!user || !user.username) return email;
+// "Imię Nazwisko (nazwa)" albo to, co jest dostępne
+function userLabel(user) {
+  if (!user) return "";
   const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ");
-  return fullName ? `${fullName} (${user.username})` : user.username;
+  if (fullName && user.username) return `${fullName} (${user.username})`;
+  return fullName || user.username || user.email || "";
 }
 
+// Przycisk w nagłówku: „Zaloguj się” albo „Moje konto”
 function updateAuthHeader() {
-  const email = getLoggedEmail();
+  const loggedIn = authState.status === "in";
+  const onAccountPage = Boolean($("#page-konto")), onLoginPage = Boolean($("#page-logowanie"));
   $$("[data-auth-link]").forEach((link) => {
     const label = $(".auth-link-label", link);
-    if (label) label.textContent = email ? "Wyloguj" : "Zaloguj się";
-    link.title = email ? `Zalogowano jako ${loggedUserLabel()}` : "Zaloguj się";
+    if (label) label.textContent = loggedIn ? "Moje konto" : "Zaloguj się";
+    link.href = loggedIn ? "moje-konto.html" : "logowanie.html";
+    link.title = loggedIn ? `Zalogowano jako ${userLabel(authState.user)}` : "Zaloguj się";
+    if ((loggedIn && onAccountPage) || (!loggedIn && onLoginPage)) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   });
 }
 
-function showAuthView(view) {
-  const email = getLoggedEmail();
-  if ($("#auth-logged")) $("#auth-logged").hidden = !email;
-  if ($("#panel-login")) $("#panel-login").hidden = Boolean(email) || view === "rejestracja";
-  if ($("#panel-register")) $("#panel-register").hidden = Boolean(email) || view !== "rejestracja";
-  if (email && $("#auth-logged-text")) $("#auth-logged-text").textContent = `Zalogowano jako ${loggedUserLabel()}`;
-}
-
-function logout() {
-  setLoggedEmail(null);
-  updateAuthHeader();
-  showAuthView("logowanie");
+function renderAuthPage() {
+  if (!$("#page-logowanie")) return;
+  const s = authState.status;
+  if ($("#auth-loading")) $("#auth-loading").hidden = true;
+  if ($("#auth-guest")) $("#auth-guest").hidden = s !== "out";
+  if ($("#auth-logged")) $("#auth-logged").hidden = s !== "in";
+  if ($("#auth-offline")) $("#auth-offline").hidden = s !== "offline";
+  if (s === "in") location.replace("moje-konto.html");
 }
 
 function showMessage(id, text, success = false) {
@@ -875,105 +967,103 @@ function showMessage(id, text, success = false) {
   el.hidden = !text;
 }
 
-function resetAuthForm(form) {
-  form.reset();
-  $$(".pw-toggle[aria-pressed='true']", form).forEach((btn) => btn.click());
+// Komunikat z parametru adresu (?wylogowano=1, ?akcja=...) – tylko klucze z listy, sam parametr nie jest wyświetlany
+function showNoticeFromUrl(messageId, notices, param = null) {
+  if (!document.getElementById(messageId)) return;
+  const params = new URLSearchParams(location.search);
+  const key = param ? params.get(param) : Object.keys(notices).find((k) => params.has(k));
+  if (!key || !Object.hasOwn(notices, key)) return;
+  showMessage(messageId, notices[key].text, notices[key].success);
+  history.replaceState(null, "", location.pathname);
 }
 
-function initAuth() {
+/* ---------- Strona „Moje konto” ---------- */
+
+function initials(user) {
+  const a = (user.firstName || user.username || "?").trim().charAt(0);
+  const b = (user.lastName || "").trim().charAt(0);
+  return (a + b).toLocaleUpperCase("pl-PL");
+}
+
+function renderAccountProfile() {
+  const u = authState.user || {};
+  const fullName = [u.firstName, u.lastName].filter(Boolean).join(" ");
+  $("#account-avatar").textContent = initials(u);
+  $("#account-name").textContent = fullName || u.username || "";
+  $("#account-username").textContent = u.username ? `@${u.username}` : "";
+  $("#account-first").textContent = u.firstName || "—";
+  $("#account-last").textContent = u.lastName || "—";
+  $("#account-login").textContent = u.username || "—";
+  $("#account-email").textContent = u.email || "—";
+}
+
+function opinionCountLabel(n) {
+  if (n === 1) return "1 opinia";
+  const last = n % 10, lastTwo = n % 100;
+  return `${n} ${last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14) ? "opinie" : "opinii"}`;
+}
+
+async function loadMyOpinions() {
+  const list = $("#my-opinions");
+  if (!list) return;
+  let opinions = [];
+  try {
+    const res = await fetch("/api/my/opinions", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    opinions = (await res.json()).opinions || [];
+  } catch {
+    showMessage("account-message", "Nie udało się wczytać opinii. Odśwież stronę.");
+    return;
+  }
+  list.innerHTML = opinions.map((o) => opinionMarkup(o, { mine: true })).join("");
+  $("#my-opinions-empty").hidden = opinions.length > 0;
+  $("#my-opinions-count").textContent = opinions.length ? opinionCountLabel(opinions.length) : "";
+}
+
+async function deleteMyOpinion(button) {
+  const id = Number(button.dataset.deleteOpinion);
+  if (!Number.isInteger(id) || !window.confirm("Czy na pewno usunąć tę opinię? Tej operacji nie można cofnąć.")) return;
+  button.disabled = true;
+  try {
+    const res = await fetch(`/api/my/opinions/${id}`, { method: "DELETE", credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    showMessage("account-message", "Opinia została usunięta.", true);
+  } catch {
+    showMessage("account-message", "Nie udało się usunąć opinii. Spróbuj ponownie.");
+    button.disabled = false;
+    return;
+  }
+  loadMyOpinions();
+}
+
+function renderAccountPage() {
+  if (!$("#page-konto")) return;
+  const s = authState.status;
+  $("#account-loading").hidden = true;
+  $("#account-guest").hidden = s !== "out";
+  $("#account-offline").hidden = s !== "offline";
+  $("#account-view").hidden = s !== "in";
+  if (s !== "in") return;
+  renderAccountProfile();
+  loadMyOpinions();
+}
+
+async function initAuth() {
+  LEGACY_STORAGE_KEYS.forEach((key) => { try { localStorage.removeItem(key); } catch {} });
+  showNoticeFromUrl("auth-message", AUTH_NOTICES);
+  showNoticeFromUrl("account-message", ACCOUNT_NOTICES, "akcja");
+  $("#my-opinions")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-delete-opinion]");
+    if (btn) deleteMyOpinion(btn);
+  });
+
+  authState = await fetchAuthState();
   updateAuthHeader();
-  $$("[data-auth-link]").forEach((link) =>
-    link.addEventListener("click", (e) => {
-      if (getLoggedEmail()) { e.preventDefault(); logout(); }
-    })
-  );
-
-  const loginForm = $("#login-form"), registerForm = $("#register-form");
-  if (!loginForm || !registerForm) return;
-
-  showAuthView(location.hash === "#rejestracja" ? "rejestracja" : "logowanie");
-  $$("[data-auth-go]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      showMessage("login-message", "");
-      showMessage("register-message", "");
-      showAuthView(btn.dataset.authGo);
-    })
-  );
-  $("#auth-logout")?.addEventListener("click", logout);
-
-  // Pokaż / ukryj hasło
-  $$(".pw-toggle").forEach((btn) => {
-    const input = document.getElementById(btn.getAttribute("aria-controls"));
-    if (!input) return;
-    btn.addEventListener("click", () => {
-      const show = input.type === "password";
-      input.type = show ? "text" : "password";
-      btn.setAttribute("aria-pressed", String(show));
-      btn.setAttribute("aria-label", show ? "Ukryj hasło" : "Pokaż hasło");
-      btn.title = btn.getAttribute("aria-label");
-    });
-  });
-
-  // Usuwanie komunikatu o błędzie podczas pisania
-  [loginForm, registerForm].forEach((form) =>
-    form.addEventListener("input", (e) => { if (e.target.id) setError(e.target.id, ""); })
-  );
-
-  loginForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    showMessage("login-message", "");
-    const login = $("#login-user").value.trim();
-    const password = $("#login-password").value;
-    setError("login-user", login ? "" : "Podaj e-mail lub nazwę użytkownika.");
-    setError("login-password", password ? "" : "Podaj hasło.");
-    if (!login || !password) return;
-
-    // Logowanie e-mailem albo nazwą użytkownika
-    const user = getUsers().find((u) => (sameText(u.email, login) || sameText(u.username, login)) && u.password === password);
-    if (!user) {
-      showMessage("login-message", "Nieprawidłowy login lub hasło.");
-      return;
-    }
-    setLoggedEmail(user.email);
-    resetAuthForm(loginForm);
-    updateAuthHeader();
-    showAuthView();
-  });
-
-  registerForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    showMessage("register-message", "");
-    const firstName = $("#reg-first").value.trim();
-    const lastName = $("#reg-last").value.trim();
-    const username = $("#reg-username").value.trim();
-    const email = $("#reg-email").value.trim();
-    const password = $("#reg-password").value;
-    const password2 = $("#reg-password2").value;
-    const users = getUsers();
-    const errors = {
-      "reg-first": !firstName ? "Podaj imię." : "",
-      "reg-last": !lastName ? "Podaj nazwisko." : "",
-      "reg-username": !username ? "Podaj nazwę użytkownika."
-        : /\s/.test(username) ? "Nazwa użytkownika nie może zawierać spacji."
-        : username.includes("@") ? "Nazwa użytkownika nie może zawierać znaku @."
-        : users.some((u) => sameText(u.username, username)) ? "Ta nazwa użytkownika jest już zajęta." : "",
-      "reg-email": !email ? "Podaj adres e-mail."
-        : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "Podaj poprawny adres e-mail."
-        : users.some((u) => sameText(u.email, email)) ? "Konto z tym adresem e-mail już istnieje." : "",
-      "reg-password": !password ? "Podaj hasło." : "",
-      "reg-password2": !password2 ? "Powtórz hasło." : password2 !== password ? "Hasła nie są takie same." : "",
-    };
-    Object.entries(errors).forEach(([id, msg]) => setError(id, msg));
-    if (Object.values(errors).some(Boolean)) return;
-
-    users.push({ firstName, lastName, username, email, password });
-    try { localStorage.setItem(USERS_KEY, JSON.stringify(users)); } catch {}
-
-    resetAuthForm(registerForm);
-    showAuthView("logowanie");
-    $("#login-user").value = username;
-    showMessage("login-message", "Konto zostało utworzone. Możesz się zalogować.", true);
-  });
+  renderAuthPage();
+  renderAccountPage();
+  renderRatingGate();
 }
 
 // Inicjalizacja DALEJ po pobraniu danych
@@ -981,7 +1071,7 @@ initA11y();
 
 document.addEventListener("DOMContentLoaded", async () => {
   initNav();
-  initAuth();
+  initAuth(); // asynchronicznie, równolegle z wczytywaniem danych
   await loadData();
   renderAlerts();
   renderStats();
@@ -989,6 +1079,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initMajors();
   initMap();
   initRanking();
+  if ($("#rank-list")) loadOpinions();
   initRatingForm();
   initMapModule();
 });

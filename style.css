@@ -688,6 +688,11 @@ body.high-contrast .stars button.on { color: #ffd400 !important; }
 .link-btn { padding: 0; border: 0; background: none; cursor: pointer; color: var(--primary); font-weight: 600; font-size: inherit; }
 .link-btn:hover { text-decoration: underline; }
 
+.auth-card > .auth-message { margin-bottom: 16px; }
+.auth-lead { text-align: center; margin-bottom: 8px; }
+.auth-lead code { font-size: 0.92em; padding: 1px 5px; border-radius: 4px; background: #f1f5f9; word-break: break-all; }
+.auth-switch a.link-btn { text-decoration: none; }
+
 .auth-logged { text-align: center; }
 .auth-logged .card-title { margin-bottom: 4px; }
 
@@ -696,3 +701,82 @@ body.high-contrast .stars button.on { color: #ffd400 !important; }
 }
 
 body.high-contrast .link-btn { color: #ffd400 !important; }
+
+.auth-hint { margin-top: 10px; }
+
+/* ---------- Formularz opinii (ranking.html) ---------- */
+.rating-form { display: flex; flex-direction: column; gap: 20px; }
+.rating-form[hidden], .rating-gate[hidden] { display: none; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+.label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.counter, .hint { color: var(--muted); font-size: calc(12px * var(--text-scale)); }
+.radio-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.radio-pill,
+.field .radio-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px 8px 12px;
+  border: 1px solid #cbd5e1; border-radius: 999px; cursor: pointer;
+  font-size: calc(14px * var(--text-scale)); font-weight: 500; color: var(--text); background: var(--surface);
+}
+.radio-pill input { margin: 0; accent-color: var(--primary); }
+.radio-pill:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
+.checkbox { display: flex; align-items: flex-start; gap: 10px; font-size: calc(13px * var(--text-scale)); cursor: pointer; }
+.checkbox input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--primary); }
+.form-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.form-footer br { display: none; }
+.rating-author {
+  padding: 10px 14px; border-radius: var(--radius-sm);
+  background: var(--primary-soft); color: #1e3a8a; font-size: calc(13px * var(--text-scale));
+}
+p.success {
+  padding: 10px 14px; border-radius: var(--radius-sm);
+  background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; font-size: calc(13px * var(--text-scale));
+}
+p.success[hidden] { display: none; }
+.rating-gate { text-align: center; padding: 24px 16px 8px; }
+.rating-gate .empty-text { margin-bottom: 16px; }
+.rating-gate-actions, .account-actions-center { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.rating-offline { color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+
+/* ---------- Wpisy opinii (ranking + Moje konto) ---------- */
+.opinion-list, #rank-list:not(.rank-chart) { display: flex; flex-direction: column; gap: 12px; }
+.rating-entry {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 14px 16px; background: var(--surface);
+}
+.rating-entry header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.rating-entry header strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.stars-static { color: #d97706; font-size: 18px; letter-spacing: 1px; white-space: nowrap; line-height: 1; }
+.opinion-text { white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 8px; }
+.opinion-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.btn-danger { color: var(--danger); }
+.btn-danger:hover { background: #fef2f2; border-color: #fecaca; }
+
+/* ---------- Strona „Moje konto” ---------- */
+.account-message { margin-bottom: 20px; }
+.account-grid { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.account-grid[hidden] { display: none; }
+.account-grid > .card { margin-bottom: 0; }
+@media (max-width: 900px) { .account-grid { grid-template-columns: 1fr; } }
+.account-head { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.account-head-text { min-width: 0; }
+.account-head .card-title { overflow-wrap: anywhere; }
+.account-avatar {
+  width: 56px; height: 56px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary-dark);
+  font-weight: 700; font-size: calc(18px * var(--text-scale));
+}
+.account-data { margin: 0 0 20px; display: grid; gap: 12px; }
+.account-data div { display: grid; gap: 2px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.account-data div:last-child { border-bottom: 0; padding-bottom: 0; }
+.account-data dt { font-size: calc(12px * var(--text-scale)); color: var(--muted); font-weight: 600; }
+.account-data dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.account-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.account-actions-center { margin-top: 16px; }
+.account-note { margin-top: 14px; color: var(--muted); font-size: calc(12px * var(--text-scale)); }
+#account-loading[hidden], #account-guest[hidden], #account-offline[hidden] { display: none; }
+
+body.high-contrast .rating-entry,
+body.high-contrast .account-data div { border-color: #ffd400 !important; }
+body.high-contrast .stars-static { color: #ffd400 !important; }

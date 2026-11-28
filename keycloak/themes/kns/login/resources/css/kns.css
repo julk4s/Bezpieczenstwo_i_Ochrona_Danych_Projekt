@@ -1,0 +1,161 @@
+/* Motyw „Kierunek na Studia” dla stron logowania Keycloaka (nakładka na PatternFly 5).
+   Kolory i wymiary odpowiadają zmiennym z style.css aplikacji. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+
+:root {
+  --kns-bg: #f6f8fb;
+  --kns-surface: #ffffff;
+  --kns-border: #e3e8ef;
+  --kns-input-border: #cbd5e1;
+  --kns-text: #0f172a;
+  --kns-muted: #64748b;
+  --kns-primary: #2563eb;
+  --kns-primary-dark: #1d4ed8;
+  --kns-radius: 14px;
+  --kns-radius-sm: 8px;
+  --kns-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.04);
+  --kns-font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --pf-v5-global--FontFamily--text: var(--kns-font);
+  --pf-v5-global--FontFamily--heading: var(--kns-font);
+  --pf-v5-global--FontFamily--sans-serif: var(--kns-font);
+  --pf-v5-global--primary-color--100: var(--kns-primary);
+  --pf-v5-global--primary-color--200: var(--kns-primary-dark);
+  --pf-v5-global--active-color--100: var(--kns-primary);
+  --pf-v5-global--link--Color: var(--kns-primary);
+  --pf-v5-global--link--Color--hover: var(--kns-primary-dark);
+  --pf-v5-global--Color--100: var(--kns-text);
+  --pf-v5-global--Color--200: var(--kns-muted);
+  --pf-v5-global--BorderRadius--sm: var(--kns-radius-sm);
+}
+
+/* ---------- tło i układ ---------- */
+.login-pf body,
+body#keycloak-bg {
+  background: var(--kns-bg);
+  color: var(--kns-text);
+  font-family: var(--kns-font);
+  -webkit-font-smoothing: antialiased;
+}
+.pf-v5-c-login { background: transparent; min-height: 100vh; }
+.pf-v5-c-login__container {
+  grid-template-columns: minmax(0, 32rem);
+  width: 100%;
+  padding-inline: 16px;
+}
+
+/* ---------- nagłówek z logo ---------- */
+.kns-header { padding-block: 32px 20px; display: flex; justify-content: center; }
+.kns-brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  color: var(--kns-text) !important; text-decoration: none !important;
+}
+.kns-brand-logo {
+  width: 40px; height: 40px; border-radius: 10px;
+  background: var(--kns-primary); color: #fff;
+  display: grid; place-items: center;
+}
+.kns-brand-logo svg { width: 22px; height: 22px; }
+.kns-brand-name { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.kns-accent { color: var(--kns-primary); }
+
+/* ---------- karta z formularzem ---------- */
+.pf-v5-c-login__main {
+  background: var(--kns-surface);
+  border: 1px solid var(--kns-border);
+  border-radius: var(--kns-radius);
+  box-shadow: var(--kns-shadow);
+  overflow: hidden;
+}
+.pf-v5-c-login__main-header { padding-top: 28px; display: block; text-align: center; }
+#kc-page-title {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.01em;
+  text-align: center; width: 100%; color: var(--kns-text);
+}
+.pf-v5-c-login__main-header-desc,
+.pf-v5-c-login__main-body .subtitle { color: var(--kns-muted); font-size: 13px; }
+
+/* ---------- etykiety i pola ---------- */
+.pf-v5-c-form__label-text,
+.pf-v5-c-form__label { font-size: 12px; font-weight: 600; color: #334155; }
+.pf-v5-c-form__label-required { color: #dc2626; }
+
+.pf-v5-c-form-control {
+  border: 1px solid var(--kns-input-border);
+  border-radius: var(--kns-radius-sm);
+  background: var(--kns-surface);
+  transition: border-color .15s, box-shadow .15s;
+}
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after { border: 0 !important; }
+.pf-v5-c-form-control:focus-within {
+  border-color: var(--kns-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+.pf-v5-c-form-control > input,
+.pf-v5-c-form-control > select,
+.pf-v5-c-form-control > textarea { min-height: 38px; font-size: 14px; outline: none; }
+.pf-v5-c-form-control.pf-m-error,
+.pf-v5-c-form-control:has([aria-invalid="true"]) { border-color: #dc2626; }
+.pf-v5-c-form-control.pf-m-readonly { background: #f8fafc; }
+
+/* pole hasła + przycisk „pokaż hasło” */
+.pf-v5-c-input-group > .pf-v5-c-input-group__item:not(:last-child) .pf-v5-c-form-control {
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+}
+.pf-v5-c-button.pf-m-control {
+  border: 1px solid var(--kns-input-border); border-left: 0;
+  border-radius: 0 var(--kns-radius-sm) var(--kns-radius-sm) 0;
+  background: var(--kns-surface); color: var(--kns-muted);
+}
+.pf-v5-c-button.pf-m-control::after { border: 0 !important; }
+.pf-v5-c-button.pf-m-control:hover { background: #f1f5f9; color: var(--kns-text); }
+
+.pf-v5-c-helper-text__item-text.pf-m-error,
+.kc-feedback-text.pf-m-error { color: #dc2626; font-size: 12px; }
+
+/* ---------- przyciski ---------- */
+.pf-v5-c-login .pf-v5-c-button {
+  --pf-v5-c-button--BorderRadius: var(--kns-radius-sm);
+  --pf-v5-c-button--FontWeight: 600;
+  --pf-v5-c-button--FontSize: 14px;
+  min-height: 40px;
+}
+.pf-v5-c-login .pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--kns-primary);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--kns-primary-dark);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--kns-primary-dark);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--kns-primary-dark);
+}
+.pf-v5-c-login .pf-v5-c-button.pf-m-secondary {
+  --pf-v5-c-button--m-secondary--Color: var(--kns-text);
+  --pf-v5-c-button--m-secondary--after--BorderColor: var(--kns-input-border);
+  --pf-v5-c-button--m-secondary--hover--after--BorderColor: var(--kns-input-border);
+  background: var(--kns-surface);
+}
+.pf-v5-c-login .pf-v5-c-button.pf-m-secondary:hover { background: #f8fafc; }
+
+/* ---------- linki i stopka karty ---------- */
+.pf-v5-c-login a:not(.pf-v5-c-button):not(.kns-brand) { color: var(--kns-primary); font-weight: 600; }
+.pf-v5-c-login a:not(.pf-v5-c-button):not(.kns-brand):hover { color: var(--kns-primary-dark); }
+#kc-info,
+.pf-v5-c-login__main-footer-band {
+  background: #f8fafc;
+  border-top: 1px solid var(--kns-border);
+  color: var(--kns-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ---------- komunikaty ---------- */
+.pf-v5-c-alert.pf-m-inline { border-radius: var(--kns-radius-sm); font-size: 13px; }
+
+/* ---------- link powrotu ---------- */
+.kns-back { text-align: center; margin: 20px 0 32px; font-size: 13px; }
+.kns-back a { color: var(--kns-muted) !important; font-weight: 500 !important; text-decoration: none; }
+.kns-back a:hover { color: var(--kns-primary) !important; }
+
+@media (max-width: 600px) {
+  .kns-header { padding-block: 20px 14px; }
+  .pf-v5-c-login__container { padding-inline: 12px; }
+}

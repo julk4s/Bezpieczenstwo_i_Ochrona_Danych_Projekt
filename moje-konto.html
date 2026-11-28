@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Kierunek na Studia – Twoje konto i opinie." />
+  <meta name="theme-color" content="#2563eb" />
+  <title>Moje konto – Kierunek na Studia</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=6" />
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-cap" viewBox="0 0 24 24"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/><path d="M22 10v6"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2Z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7Z"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 0 0 20Z" fill="currentColor"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1Z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main">Przejdź do treści</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand" aria-label="Kierunek na Studia – strona główna">
+        <span class="brand-logo"><svg class="icon"><use href="#i-cap"/></svg></span>
+        <span class="brand-name">Kierunek <span class="accent">na Studia</span></span>
+      </a>
+      <nav id="main-nav" class="main-nav" aria-label="Główna nawigacja">
+        <a href="index.html" data-route="start"><svg class="icon"><use href="#i-cap"/></svg>Start</a>
+        <a href="mapa.html" data-route="mapa"><svg class="icon"><use href="#i-map"/></svg>Mapa uczelni</a>
+        <a href="kierunki.html" data-route="kierunki"><svg class="icon"><use href="#i-book"/></svg>Kierunki</a>
+        <a href="ranking.html" data-route="ranking"><svg class="icon"><use href="#i-trend"/></svg>Ranking</a>
+        <a href="o-projekcie.html" data-route="o-projekcie"><svg class="icon"><use href="#i-info"/></svg>O projekcie</a>
+      </nav>
+      <div class="header-actions">
+        <div class="a11y-tools">
+          <div class="text-size" role="group" aria-label="Rozmiar tekstu">
+            <button type="button" data-size="small" aria-pressed="false" aria-label="Mniejszy tekst" title="Mniejszy tekst">A</button>
+            <button type="button" data-size="normal" aria-pressed="true" aria-label="Domyślny rozmiar tekstu" title="Domyślny rozmiar tekstu">A</button>
+            <button type="button" data-size="large" aria-pressed="false" aria-label="Większy tekst" title="Większy tekst">A</button>
+          </div>
+          <button type="button" class="contrast-btn" id="contrast-toggle" aria-pressed="false" aria-label="Wersja kontrastowa" title="Wersja kontrastowa">
+            <svg class="icon"><use href="#i-contrast"/></svg>
+          </button>
+        </div>
+        <a href="logowanie.html" class="btn btn-outline btn-sm auth-link" data-auth-link aria-current="page">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          <span class="auth-link-label">Zaloguj się</span>
+        </a>
+        <button class="nav-toggle" aria-expanded="false" aria-controls="main-nav" aria-label="Otwórz menu">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page" id="page-konto" data-page="konto">
+      <div class="container">
+        <header class="page-head">
+          <p class="eyebrow">Twoje konto</p>
+          <h1 class="page-title">Moje konto</h1>
+          <p class="lead">Dane konta, zmiana hasła i opinie dodane z Twojego konta.</p>
+        </header>
+
+        <p class="auth-message account-message" id="account-message" role="status" hidden></p>
+
+        <p class="card-sub" id="account-loading">Wczytywanie…</p>
+
+        <!-- Niezalogowany -->
+        <article class="card" id="account-guest" hidden>
+          <div class="empty">
+            <span class="empty-icon"><svg class="icon"><use href="#i-user"/></svg></span>
+            <p class="empty-title">Zaloguj się, aby zobaczyć swoje konto</p>
+            <p class="empty-text">Tutaj znajdziesz dane konta i wszystkie swoje opinie.</p>
+            <div class="account-actions account-actions-center">
+              <a class="btn btn-primary" href="/auth/login?next=/moje-konto.html">Zaloguj się</a>
+              <a class="btn btn-outline" href="/auth/register?next=/moje-konto.html">Załóż konto</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- Backend niedostępny -->
+        <article class="card" id="account-offline" hidden>
+          <div class="empty">
+            <span class="empty-icon"><svg class="icon"><use href="#i-user"/></svg></span>
+            <p class="empty-title">Konto jest niedostępne</p>
+            <p class="empty-text">Uruchom backend poleceniem <code>python backend/app.py</code> i otwórz stronę pod adresem <code>http://localhost:8000</code>.</p>
+          </div>
+        </article>
+
+        <!-- Zalogowany -->
+        <div class="account-grid" id="account-view" hidden>
+          <article class="card account-profile">
+            <div class="account-head">
+              <span class="account-avatar" id="account-avatar" aria-hidden="true"></span>
+              <div class="account-head-text">
+                <h2 class="card-title" id="account-name"></h2>
+                <p class="card-sub" id="account-username"></p>
+              </div>
+            </div>
+
+            <dl class="account-data">
+              <div><dt>Imię</dt><dd id="account-first"></dd></div>
+              <div><dt>Nazwisko</dt><dd id="account-last"></dd></div>
+              <div><dt>Nazwa użytkownika</dt><dd id="account-login"></dd></div>
+              <div><dt>Adres e-mail</dt><dd id="account-email"></dd></div>
+            </dl>
+
+            <div class="account-actions">
+              <a class="btn btn-outline" href="/auth/action/dane"><svg class="icon"><use href="#i-edit"/></svg>Edytuj dane</a>
+              <a class="btn btn-outline" href="/auth/action/haslo"><svg class="icon"><use href="#i-key"/></svg>Zmień hasło</a>
+            </div>
+            <form method="post" action="/auth/logout">
+              <button type="submit" class="btn btn-primary btn-block"><svg class="icon"><use href="#i-logout"/></svg>Wyloguj się</button>
+            </form>
+            <p class="account-note">Dane konta i hasło przechowuje serwer tożsamości Keycloak. Przyciski „Edytuj dane” i „Zmień hasło” otwierają jego bezpieczny formularz.</p>
+          </article>
+
+          <article class="card account-opinions">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Twoje opinie</p>
+                <h2 class="card-title">Moje opinie</h2>
+                <p class="card-sub" id="my-opinions-count"></p>
+              </div>
+              <a class="btn btn-outline btn-sm" href="ranking.html"><svg class="icon"><use href="#i-star"/></svg>Dodaj opinię</a>
+            </div>
+            <ol class="rank-list opinion-list" id="my-opinions"></ol>
+            <div class="empty" id="my-opinions-empty" hidden>
+              <span class="empty-icon"><svg class="icon"><use href="#i-star"/></svg></span>
+              <p class="empty-title">Nie masz jeszcze żadnych opinii</p>
+              <p class="empty-text">Oceń uczelnię i kierunek na stronie <a class="link-btn" href="ranking.html">Ranking</a>.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-logo dark"><svg class="icon"><use href="#i-cap"/></svg></span>
+        <div>
+          <p class="brand-name light">Kierunek <span class="accent">na Studia</span></p>
+          <p class="footer-text">Dane, które pomagają wybrać właściwy kierunek.</p>
+        </div>
+      </div>
+      <nav aria-label="Nawigacja w stopce">
+        <h2 class="footer-heading">Nawigacja</h2>
+        <ul>
+          <li><a href="index.html">Start</a></li>
+          <li><a href="mapa.html">Mapa uczelni</a></li>
+          <li><a href="kierunki.html">Kierunki</a></li>
+          <li><a href="ranking.html">Ranking</a></li>
+        </ul>
+      </nav>
+      <div>
+        <h2 class="footer-heading">Informacje</h2>
+        <ul>
+          <li><a href="o-projekcie.html">O projekcie</a></li>
+          <li><span>Dane statystyczne</span></li>
+          <li><span>Projekt akademicki</span></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <script src="scrypt.js?v=6" defer></script>
+</body>
+</html>

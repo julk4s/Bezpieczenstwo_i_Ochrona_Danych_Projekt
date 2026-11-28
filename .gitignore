@@ -1,0 +1,19 @@
+# Sekrety i konfiguracja lokalna
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Baza danych backendu (opinie użytkowników)
+backend/data/
+
+# Edytory / system
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
