@@ -24,7 +24,7 @@ Większość renderowania danych jest zrobiona poprawnie: używana jest funkcja 
 |---|---|---|
 | [BIOD-01](#biod-01--hasła-przechowywane-jawnym-tekstem-w-localstorage) | Hasła przechowywane jawnym tekstem w `localStorage` | 🔴 Wysoki |
 | [BIOD-02](#biod-02--uwierzytelnianie-wyłącznie-po-stronie-klienta--możliwość-podszycia-się-pod-dowolnego-użytkownika) | Uwierzytelnianie wyłącznie po stronie klienta, sesja do sfałszowania | 🔴 Wysoki |
-| [BIOD-03](#biod-03--brak-polityki-haseł-i-ochrony-przed-atakiem-brute-force) | Brak polityki haseł i ochrony przed brute force | 🟠 Średni |
+| [BIOD-03](#biod-03--brak-polityki-haseł-i-ochrony-przed-atakiem-brute-force) | Brak polityki haseł i ochrony przed brute force | 🟠 Średni · ✅ **Usunięta** (28.11.2026) |
 | [BIOD-04](#biod-04--niezabezpieczone-wstawianie-danych-do-innerhtml-potencjalny-dom-xss) | Wstawianie niezabezpieczonych danych do `innerHTML` (potencjalny DOM XSS) | 🟠 Średni |
 | [BIOD-05](#biod-05--brak-walidacji-danych-odczytywanych-z-localstorage) | Brak walidacji danych odczytywanych z `localStorage` | 🟠 Średni |
 | [BIOD-06](#biod-06--przetwarzanie-danych-osobowych-bez-klauzuli-informacyjnej-rodo) | Przetwarzanie danych osobowych bez klauzuli informacyjnej (RODO) | 🟠 Średni |
@@ -100,6 +100,29 @@ Można też dopisać dowolne konto bezpośrednio do `kns_users_v1`, z pominięci
 - Minimum **12 znaków** (lub 8 przy włączonym MFA), maksimum co najmniej 64. Nie wymuszać sztucznych reguł („wielka litera + cyfra”), za to blokować hasła z list popularnych/wyciekłych (np. API *Have I Been Pwned – k-anonymity*).
 - Wskaźnik siły hasła w formularzu rejestracji.
 - Na backendzie: rate-limiting per konto i per IP, rosnące opóźnienia, ewentualnie CAPTCHA po kilku nieudanych próbach.
+
+#### ✅ Status: usunięta (28.11.2026)
+
+Uwierzytelnianie przeniesiono do Keycloaka. Opisany kod z `scrypt.js` już nie istnieje.
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| Min. 12 znaków, maks. ≥ 64, bez sztucznych reguł | `length(12) and maxLength(128)`, bez wymogu wielkich liter i cyfr | [keycloak/realm-kns.json](keycloak/realm-kns.json), [keycloak/init/configure.sh](keycloak/init/configure.sh) |
+| Blokowanie haseł popularnych i wyciekłych | `passwordBlacklist`: 193 651 haseł (xato.net 1M, NCSC 100k, polska lista 1M, hasła związane z nazwą strony), porównanie bez rozróżniania wielkości liter | [keycloak/password-blacklists/](keycloak/password-blacklists/) |
+| Hasło różne od danych konta | `notUsername and notEmail`, dodatkowo `passwordHistory(3)` | jw. |
+| Rate-limiting per konto, rosnące opóźnienia | Brute force detection: po 5 błędach konto blokowane czasowo na 60 s, z każdą serią dłużej, maks. 15 min. Blokada tymczasowa, a nie stała, żeby atakujący nie mógł trwale zablokować cudzego konta (DoS). Komunikat nie zdradza blokady. | [keycloak/init/configure.sh](keycloak/init/configure.sh) |
+| Rate-limiting per IP | nginx przed Keycloakiem: maks. 20 prób na minutę z jednego IP (+10 w krótkim zrywie) dla wszystkich formularzy logowania, rejestracji i resetu hasła; potem odpowiedź 429 z polską stroną. Chroni przed *password spraying*, którego nie wykryje blokada pojedynczego konta. Keycloak nie jest wystawiony bezpośrednio. | [keycloak/nginx/nginx.conf](keycloak/nginx/nginx.conf), [docker-compose.yml](docker-compose.yml) |
+| *(znalezione przy poprawce)* Panel administratora bez ochrony | Realm `master` miał wyłączone wykrywanie brute force i brak polityki haseł. Teraz ma te same ustawienia co realm aplikacji. | [keycloak/init/configure.sh](keycloak/init/configure.sh) |
+
+Usługa `keycloak-init` stosuje te ustawienia przy każdym `docker compose up`, także na istniejących instalacjach (import realmu działa tylko przy pierwszym starcie).
+
+**Weryfikacja (test automatyczny, 18/18 sprawdzeń zaliczonych):** odrzucenie hasła 11-znakowego, haseł z czarnej listy (także `KierunekNaStudia` i polskiego `Niezapominajka`) oraz hasła równego loginowi. Po 5 błędnych hasłach poprawne hasło nie loguje, a API administratora potwierdza blokadę. 25 prób z jednego IP na różne konta kończy się odpowiedziami 429. Dotychczasowy test regresji (rejestracja, opinie, zmiana i reset hasła) przechodzi przez nowe proxy bez zmian.
+
+**Nie wdrożono (ryzyko akceptowalne dla projektu):**
+- **CAPTCHA**: Keycloak obsługuje reCAPTCHA tylko przy rejestracji, a wymaga to kluczy Google i przekazuje dane do Google (por. BIOD-08). Limit IP i blokada konta pokrywają ten sam scenariusz.
+- **Sprawdzanie w Have I Been Pwned**: wymagałoby dodatkowego rozszerzenia Keycloaka i zapytań do zewnętrznego API. Zastępuje je lokalna czarna lista.
+- **Wskaźnik siły hasła** w formularzu: nie wpływa na bezpieczeństwo, bo reguły egzekwuje serwer.
+- Na `localhost` wszyscy klienci mają ten sam adres IP (bramka Dockera), więc limit IP działa tu wspólnie. Na produkcji nginx widzi prawdziwe adresy klientów.
 
 ---
 

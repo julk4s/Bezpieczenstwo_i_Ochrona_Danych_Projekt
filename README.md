@@ -9,7 +9,7 @@ Repozytorium stworzone na potrzeby projektu studenckiego na przedmiot Bezpiecze�
       └──────────── formularz logowania / rejestracji ─────────────────────────────────────────────────────►  • polityka haseł, blokada brute force
 ```
 
-- **Keycloak** przechowuje konta i hasła oraz pokazuje formularze logowania i rejestracji.
+- **Keycloak** przechowuje konta i hasła oraz pokazuje formularze logowania i rejestracji. Pilnuje polityki haseł (min. 12 znaków, czarna lista ok. 194 tys. popularnych haseł) i blokuje konto czasowo po 5 nieudanych próbach. Stoi za **nginx** (port 8180), który ogranicza liczbę prób logowania z jednego adresu IP (szczegóły: BIOD-03 w [AUDYT_BEZPIECZENSTWA.md](AUDYT_BEZPIECZENSTWA.md)).
 - **Backend** (`backend/app.py`) jest klientem poufnym OpenID Connect (Authorization Code Flow + PKCE S256, `state`, `nonce`). Tokeny i sekret klienta zostają na serwerze. Przeglądarka dostaje tylko ciasteczko sesji `HttpOnly; SameSite=Lax`.
 - **Frontend** pyta `GET /api/me`, kto jest zalogowany. Wylogowanie to `POST /auth/logout` (z kontrolą nagłówka `Origin`), które kończy też sesję w Keycloaku.
 - Backend ustawia nagłówki bezpieczeństwa (CSP, `X-Content-Type-Options`, `Referrer-Policy` itd.) i serwuje tylko pliki strony, nigdy `.env` ani kodu backendu.

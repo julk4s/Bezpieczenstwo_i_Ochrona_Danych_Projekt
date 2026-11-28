@@ -24,7 +24,7 @@
     "starttls": "false"
   },
 
-  "passwordPolicy": "length(12) and maxLength(128) and notUsername and notEmail and passwordHistory(3)",
+  "passwordPolicy": "length(12) and maxLength(128) and notUsername and notEmail and passwordHistory(3) and passwordBlacklist(kns-common-passwords.txt)",
 
   "bruteForceProtected": true,
   "permanentLockout": false,

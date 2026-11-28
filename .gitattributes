@@ -1,0 +1,6 @@
+# Skrypty i konfiguracje uruchamiane w kontenerach Linux muszą mieć końce linii LF
+# (z CRLF bash i nginx zgłaszają błędy).
+*.sh   text eol=lf
+*.conf text eol=lf
+*.ftl  text eol=lf
+*.properties text eol=lf
