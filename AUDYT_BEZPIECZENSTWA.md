@@ -25,12 +25,12 @@ Większość renderowania danych jest zrobiona poprawnie: używana jest funkcja 
 | [BIOD-01](#biod-01--hasła-przechowywane-jawnym-tekstem-w-localstorage) | Hasła przechowywane jawnym tekstem w `localStorage` | 🔴 Wysoki |
 | [BIOD-02](#biod-02--uwierzytelnianie-wyłącznie-po-stronie-klienta--możliwość-podszycia-się-pod-dowolnego-użytkownika) | Uwierzytelnianie wyłącznie po stronie klienta, sesja do sfałszowania | 🔴 Wysoki |
 | [BIOD-03](#biod-03--brak-polityki-haseł-i-ochrony-przed-atakiem-brute-force) | Brak polityki haseł i ochrony przed brute force | 🟠 Średni · ✅ **Usunięta** (28.11.2026) |
-| [BIOD-04](#biod-04--niezabezpieczone-wstawianie-danych-do-innerhtml-potencjalny-dom-xss) | Wstawianie niezabezpieczonych danych do `innerHTML` (potencjalny DOM XSS) | 🟠 Średni |
-| [BIOD-05](#biod-05--brak-walidacji-danych-odczytywanych-z-localstorage) | Brak walidacji danych odczytywanych z `localStorage` | 🟠 Średni |
-| [BIOD-06](#biod-06--przetwarzanie-danych-osobowych-bez-klauzuli-informacyjnej-rodo) | Przetwarzanie danych osobowych bez klauzuli informacyjnej (RODO) | 🟠 Średni |
-| [BIOD-07](#biod-07--brak-content-security-policy-i-nagłówków-bezpieczeństwa) | Brak Content Security Policy i nagłówków bezpieczeństwa | 🟡 Niski |
-| [BIOD-08](#biod-08--zewnętrzne-zasoby-google-fonts--transfer-adresu-ip-do-podmiotu-trzeciego) | Google Fonts: przekazywanie adresu IP podmiotowi trzeciemu | 🟡 Niski |
-| [BIOD-09](#biod-09--enumeracja-kont-podczas-rejestracji) | Enumeracja kont podczas rejestracji | 🟡 Niski |
+| [BIOD-04](#biod-04--niezabezpieczone-wstawianie-danych-do-innerhtml-potencjalny-dom-xss) | Wstawianie niezabezpieczonych danych do `innerHTML` (potencjalny DOM XSS) | 🟠 Średni · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-05](#biod-05--brak-walidacji-danych-odczytywanych-z-localstorage) | Brak walidacji danych odczytywanych z `localStorage` | 🟠 Średni · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-06](#biod-06--przetwarzanie-danych-osobowych-bez-klauzuli-informacyjnej-rodo) | Przetwarzanie danych osobowych bez klauzuli informacyjnej (RODO) | 🟠 Średni · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-07](#biod-07--brak-content-security-policy-i-nagłówków-bezpieczeństwa) | Brak Content Security Policy i nagłówków bezpieczeństwa | 🟡 Niski · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-08](#biod-08--zewnętrzne-zasoby-google-fonts--transfer-adresu-ip-do-podmiotu-trzeciego) | Google Fonts: przekazywanie adresu IP podmiotowi trzeciemu | 🟡 Niski · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-09](#biod-09--enumeracja-kont-podczas-rejestracji) | Enumeracja kont podczas rejestracji | 🟡 Niski · 🟢 **Ograniczona**, ryzyko szczątkowe zaakceptowane (24.12.2026) |
 | [BIOD-10](#biod-10--nadmiarowe-zbieranie-danych-w-formularzu-ocen) | Nadmiarowe zbieranie danych w formularzu ocen | 🟡 Niski |
 | [BIOD-11](#biod-11--drobne-uwagi-informacyjne) | Drobne uwagi informacyjne | ⚪ Informacyjny |
 
@@ -144,6 +144,24 @@ W prawie całym kodzie dane są poprawnie kodowane przez `escapeHtml()`. Wyjątk
 - Rozważyć budowanie DOM przez `document.createElement` + `textContent` zamiast szablonów HTML w `innerHTML` albo użycie `Element.setHTML()` / biblioteki DOMPurify.
 - Wprowadzić CSP (BIOD-07) jako drugą linię obrony.
 
+#### ✅ Status: usunięta (24.12.2026)
+
+Poprawiono nie tylko dwa wskazane miejsca, ale cały mechanizm wstawiania HTML w `scrypt.js`, tak żeby tego błędu nie dało się popełnić ponownie.
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| Kodowanie wartości w `renderRegionSidePanel()` | Nazwa województwa (z JSON-a i z SVG), nazwy miast i uczelni są kodowane. Funkcja jest przepisana na nowy szablon. | [scrypt.js](scrypt.js) (`renderRegionSidePanel`) |
+| Bezpieczne budowanie DOM zamiast ręcznych szablonów | Szablon `` html`…` `` **sam koduje każdą** wstawianą wartość `${…}`, więc nie trzeba pamiętać o `escapeHtml()`. Bez kodowania wstawiane są tylko fragmenty, które same powstały z `` html`…` `` (obiekt `SafeHtml`). Do DOM trafiają wyłącznie przez `setHTML()`, które odrzuca zwykły tekst. Wszystkie 11 miejsc, które wstawiały HTML przez `innerHTML` (tabele, pager, rankingi, mapa, dymek, opinie, „Moje opinie”), przeniesiono na ten mechanizm, a 2 miejsca czyszczące listy `<select>` na `replaceChildren()`. | [scrypt.js](scrypt.js) (`html`, `setHTML`) |
+| CSP jako druga linia obrony | Do CSP dodano **Trusted Types**: `require-trusted-types-for 'script'; trusted-types kns`. Przeglądarka odrzuca każde przypisanie zwykłego tekstu do `innerHTML`, `outerHTML`, `insertAdjacentHTML` czy `document.write`. Jedyna polityka `kns` jest zamknięta w `setHTML()` i nie da się utworzyć drugiej. Nawet przyszły błąd (ktoś napisze `el.innerHTML = dane`) skończy się wyjątkiem zamiast XSS. CSP bez `unsafe-inline` dla skryptów było już wcześniej (BIOD-07). | [backend/app.py](backend/app.py) (`CSP`) |
+
+**Weryfikacja (test automatyczny w Edge, 26/26 sprawdzeń zaliczonych):**
+- Do bazy wstawiono opinię z ładunkami `<img onerror>`, `<script>` oraz wyjściem z atrybutu (`">`, `'`) we wszystkich polach. W rankingu wyświetla się jako zwykły tekst, żaden element nie powstaje, a kod się nie wykonuje.
+- `renderRegionSidePanel()` ze złośliwą nazwą województwa, miasta i uczelni pokazuje ją jako tekst.
+- W przeglądarce `el.innerHTML = '…'`, `insertAdjacentHTML` i `setHTML(el, 'tekst')` kończą się wyjątkiem `TypeError`, a utworzenie drugiej polityki Trusted Types jest zablokowane.
+- Wszystkie podstrony (tabele, paginacja, filtry, mapa z dymkiem i panelem, rankingi) działają bez błędów w konsoli.
+
+**Ograniczenie:** Trusted Types egzekwują przeglądarki oparte na Chromium (Chrome, Edge, Opera) oraz nowsze wersje Firefoksa i Safari. W starszej przeglądarce działa tylko pierwsza linia obrony, czyli auto-kodujący szablon, który sam w sobie usuwa podatność.
+
 ---
 
 ### BIOD-05 – Brak walidacji danych odczytywanych z `localStorage`
@@ -166,6 +184,23 @@ const rating = Math.min(5, Math.max(0, Math.trunc(Number(r.rating)) || 0));
 ```
 Dodatkowo każdy obiekt z `localStorage` sprawdzać względem schematu: typy pól i maksymalne długości. Wpisy niepoprawne odrzucać.
 
+#### ✅ Status: usunięta (24.12.2026)
+
+Opisany kod już nie istnieje. Oceny nie są przechowywane w `localStorage`, tylko w bazie na serwerze (po wdrożeniu Keycloaka). Ta sama klasa błędu dotyczy jednak każdych danych spoza skryptu, dlatego walidację schematu wdrożono dla wszystkich źródeł.
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| Ograniczenie `rating` do liczby całkowitej z zakresu | Opinia z oceną spoza 1–5, ułamkową, tekstową lub logiczną jest **odrzucana** w całości. Przy wyświetlaniu `safeRating()` dodatkowo przycina wartość do 1–5, więc `String.prototype.repeat` nie może rzucić `RangeError`. Ocena przechodzi przez auto-kodujący szablon (BIOD-04). | [scrypt.js](scrypt.js) (`parseOpinion`, `safeRating`) |
+| Sprawdzanie każdego obiektu względem schematu | `parseOpinion()` sprawdza każde pole: typ, długość, dozwolone wartości (`status`), poprawną datę i `id` (dla własnych opinii). Kopiuje tylko znane pola do nowego, zamrożonego obiektu, więc dodatkowe pola i `__proto__` są pomijane. `parseOpinionList()` odrzuca odpowiedź o złym kształcie i ogranicza liczbę wpisów do 500. Dane konta z `/api/me` przechodzą przez `parseUser()`. | [scrypt.js](scrypt.js) |
+| Walidacja danych z `localStorage` | Jedyne dane, które zostały w `localStorage`, to preferencje dostępności (`kns_a11y_v1`). Odrzucany jest wpis dłuższy niż 200 znaków, niebędący obiektem albo uszkodzony JSON. Wartości są sprawdzane z listą dozwolonych. Stare klucze (`kns_ratings_v1`, `kns_users_v1`, `kns_session_v1`) są usuwane przy każdym wejściu na stronę. | [scrypt.js](scrypt.js) (`readA11yPrefs`, `LEGACY_STORAGE_KEYS`) |
+| Walidacja po stronie serwera | Bez zmian, już istniała: serwer przyjmuje tylko ocenę 1–5 i znane statusy, a baza ma ograniczenia `CHECK`. Walidacja w przeglądarce to druga linia obrony, na wypadek uszkodzonej bazy lub podmienionej odpowiedzi. | [backend/opinions.py](backend/opinions.py) |
+
+**Weryfikacja (test automatyczny w Edge, 20/20 sprawdzeń zaliczonych):**
+- Siedem rodzajów uszkodzonych lub złośliwych wpisów `kns_a11y_v1` (zły typ, liczba, tablica, `null`, uszkodzony JSON, 100 kB, `__proto__`): strona działa bez błędów z ustawieniami domyślnymi. Poprawne preferencje nadal działają.
+- Podstawiona odpowiedź `/api/opinions` z 1 poprawnym i 15 błędnymi wpisami (ocena `10`, `-1`, `4.5`, `true`, `"5\" onmouseover=…"`, zły status, opinia 5000 znaków lub obiekt, tablica z `<img onerror>`, zła data, brak pola, `null`, tekst, liczba, tablica): wyświetla się tylko poprawny wpis, zakładka działa, żaden kod się nie wykonuje.
+- Po zalogowaniu przez Keycloak strona „Moje konto” pokazuje profil, a dodanie, wyświetlenie i usunięcie własnej opinii działa.
+- Test BIOD-04 (26/26) nadal przechodzi.
+
 ---
 
 ### BIOD-06 – Przetwarzanie danych osobowych bez klauzuli informacyjnej (RODO)
@@ -187,6 +222,23 @@ Checkbox w formularzu ocen dotyczy „zasad publikowania opinii”, ale te zasad
 - Dodać politykę prywatności i link do niej przy każdym formularzu.
 - Dodać przycisk „Usuń konto” / „Usuń moje dane”, który czyści odpowiednie wpisy w `localStorage`.
 - Opisać zasady publikowania opinii, które użytkownik akceptuje.
+
+#### ✅ Status: usunięta (24.12.2026)
+
+Po wdrożeniu Keycloaka dane nie zostają już w przeglądarce, tylko na serwerze (konta w Keycloaku, opinie w bazie SQLite), więc rekomendacje dostosowano do nowej architektury.
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| Polityka prywatności (art. 13 RODO) | Nowa strona z pełną klauzulą informacyjną: administrator, zakres danych, cele i podstawy prawne (art. 6 ust. 1 lit. b i f), okresy przechowywania, odbiorcy (w tym Google Fonts, por. BIOD-08), przekazywanie poza EOG, brak profilowania, prawa osoby z opisem, jak je wykonać, skarga do PUODO, dobrowolność. | [polityka-prywatnosci.html](polityka-prywatnosci.html) |
+| Link do polityki przy każdym formularzu | Stopka wszystkich stron. Strona logowania: krótka informacja o zbieranych danych. Formularz opinii: informacja o publikacji pod nazwą użytkownika. Formularz rejestracji w Keycloaku: skrócona klauzula z linkiem. Stopka wszystkich stron Keycloaka. | wszystkie `*.html`, [keycloak/themes/kns/login/](keycloak/themes/kns/login/) |
+| Usunięcie konta i danych (art. 17) | Przycisk „Usuń konto i wszystkie dane” na stronie Moje konto, wysyłany jako POST z kontrolą `Origin` (ochrona przed CSRF). Keycloak prosi o ponowne podanie hasła i pokazuje potwierdzenie po polsku, a potem usuwa konto. Opinie i sesje usuwa backend: od razu, gdy użytkownik wróci na stronę, a także okresowo co 15 min dla wszystkich kont, których nie ma już w Keycloaku (np. usuniętych przez administratora). Do sprawdzania kont backend używa konta serwisowego z rolą tylko do odczytu (`view-users`), bez możliwości zmiany ani usuwania kont. Usuwanie pojedynczych opinii działało już wcześniej. | [moje-konto.html](moje-konto.html), [backend/app.py](backend/app.py), [keycloak/init/configure.sh](keycloak/init/configure.sh) |
+| Opis zasad publikowania opinii | Sekcja „Zasady publikowania opinii” w polityce prywatności. Checkbox w formularzu opinii prowadzi do niej linkiem. | [polityka-prywatnosci.html#zasady-opinii](polityka-prywatnosci.html), [ranking.html](ranking.html) |
+| *(znalezione przy poprawce)* Nieprawdziwe informacje | Strona „O projekcie” twierdziła, że oceny są tylko w `localStorage` i nic nie trafia na serwer. Treść poprawiono. | [o-projekcie.html](o-projekcie.html) |
+| *(znalezione przy poprawce)* Nieograniczone logi | Logi kontenerów (zawierają adresy IP) mają rotację: maks. 3 pliki po 5 MB na usługę. | [docker-compose.yml](docker-compose.yml) |
+
+**Weryfikacja (test automatyczny w Edge, 38/38 sprawdzeń zaliczonych):** strona polityki zawiera wszystkie elementy art. 13, a link `#zasady-opinii` przewija do sekcji. Link do polityki jest w stopce wszystkich 8 stron, przy logowaniu, formularzu opinii i rejestracji w Keycloaku. Pełny przebieg usuwania konta w przeglądarce sprawdzono w obu wariantach: po anulowaniu konto i opinia zostają, a po potwierdzeniu konto znika z Keycloaka, opinie z bazy i sesja się kończy. Zbadano też żądanie z obcej strony (403) i okresowe sprzątanie (opinia nieistniejącego konta znika, istniejącego zostaje). Konto serwisowe może odczytać konto, ale nie może go zmienić ani usunąć (403). Testy BIOD-04 i BIOD-05 nadal przechodzą.
+
+**Do uzupełnienia przez autorów:** adres e-mail administratora w punkcie 1 polityki (obecnie oznaczony jako „do uzupełnienia”). Ograniczenia przetwarzania, przenoszenia danych i sprzeciwu nie da się wykonać samodzielnie, wymagają kontaktu z administratorem.
 
 ---
 
@@ -222,6 +274,30 @@ Po stronie serwera / hostingu (np. GitHub Pages przez proxy, Netlify `_headers`,
 
 Docelowo warto przenieść style inline do klas CSS i usunąć `'unsafe-inline'`.
 
+#### ✅ Status: usunięta (24.12.2026)
+
+Nagłówki ustawia backend Flask dla każdej odpowiedzi: stron, plików, API, błędów i przekierowań. Polityka jest ostrzejsza niż proponowana w rekomendacji, bo wdrożono też zalecenie docelowe, czyli usunięcie `'unsafe-inline'`.
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| CSP | `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; object-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self' <Keycloak>; frame-ancestors 'none'` oraz Trusted Types (BIOD-04). **Bez `'unsafe-inline'` i `'unsafe-eval'`**, także dla stylów. | [backend/app.py](backend/app.py) (`build_csp`) |
+| Usunięcie stylów inline | Atrybuty `style="…"` w HTML (sprite ikon), w szablonach JS (pager, panel województwa) i w mapie SVG (16 ścieżek) zastąpiono klasami CSS i atrybutem `fill`. `<style>` z SVG przeniesiono do [mapa_polska.css](mapa_polska.css). Wysokość słupków rankingu jest ustawiana przez CSSOM (`element.style`), na które CSP pozwala. | [scrypt.js](scrypt.js), [style.css](style.css), [mapa_polska.svg](mapa_polska.svg), `*.html` |
+| Ochrona przed clickjackingiem | `frame-ancestors 'none'` i `X-Frame-Options: DENY` dla wszystkich stron. Jedyny wyjątek to `mapa_polska.svg` (`'self'` / `SAMEORIGIN`), bo osadza ją nasza strona `mapa.html`. | [backend/app.py](backend/app.py) |
+| `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` | `nosniff`, `strict-origin-when-cross-origin`, `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | jw. |
+| `Strict-Transport-Security` | Wysyłany, gdy `APP_URL` zaczyna się od `https://` (przez HTTP przeglądarki go ignorują). W trybie HTTPS dochodzi `upgrade-insecure-requests`. | jw. |
+| *(dodatkowo)* | `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` dla `/api/` i `/auth/`. Nagłówek `Server` nie zdradza wersji Werkzeuga i Pythona. Strona błędu 429 z nginx ma własną, najostrzejszą CSP (`default-src 'none'`). Strony Keycloaka mają własne nagłówki bezpieczeństwa ustawiane przez Keycloak. | [backend/app.py](backend/app.py), [keycloak/nginx/nginx.conf](keycloak/nginx/nginx.conf) |
+
+**Weryfikacja (test automatyczny, 37/37 sprawdzeń zaliczonych):**
+- Nagłówki są obecne na odpowiedziach 200, 302 i 404 oraz w API.
+- Na wszystkich 8 stronach przeglądarka nie zgłasza żadnego naruszenia CSP (zdarzenie `securitypolicyviolation`) ani błędu w konsoli.
+- Wygląd po usunięciu stylów inline jest bez zmian: słupki rankingu, wyróżnienie bieżącej strony w pagerze, kolory i obrysy mapy, panel województwa.
+- Próba osadzenia strony logowania w ramce, nawet z tej samej domeny, jest blokowana.
+- Testy BIOD-04, BIOD-05 i BIOD-06 nadal przechodzą.
+
+**Uwaga z testów:** Chromium sprawdza osadzony w `<object>` dokument SVG także według reguły `frame-src`, dlatego jest ona ustawiona na `'self'`, a nie `'none'`. Obce ramki nadal są blokowane.
+
+**Uzupełnienie (BIOD-08):** po przeniesieniu czcionki na własny serwer z CSP usunięto `https://fonts.googleapis.com` i `https://fonts.gstatic.com`. Obecnie `style-src 'self'; font-src 'self'`, więc strona nie dopuszcza żadnego zewnętrznego źródła.
+
 ---
 
 ### BIOD-08 – Zewnętrzne zasoby (Google Fonts) – transfer adresu IP do podmiotu trzeciego
@@ -236,6 +312,23 @@ Każde wejście na stronę wysyła adres IP użytkownika do serwerów Google. S�
 
 **Rekomendacja:** pobrać pliki czcionki Inter (licencja SIL OFL) i serwować je lokalnie (`@font-face` w `style.css`). Pozwala to też zaostrzyć CSP do `font-src 'self'`.
 
+#### ✅ Status: usunięta (24.12.2026)
+
+| Rekomendacja | Wdrożenie | Gdzie |
+|---|---|---|
+| Lokalne pliki czcionki | Inter w wersji zmiennej (jeden plik na grubości 100–900), zestawy `latin` i `latin-ext` (polskie znaki), razem ok. 120 kB. Licencja SIL OFL 1.1 dołączona jako `OFL.txt`. Pliki pochodzą z pakietu `@fontsource-variable/inter@5.1.0`. | [fonts/](fonts/) |
+| `@font-face` w `style.css` | Dwie reguły `@font-face` z `unicode-range`, więc przeglądarka pobiera plik `latin-ext` tylko wtedy, gdy na stronie są znaki spoza podstawowego alfabetu. `font-display: swap`. Usunięto `<link>` i `preconnect` do Google ze wszystkich 8 stron, a dodano `preload` głównego pliku. | [style.css](style.css), `*.html` |
+| Strony Keycloaka | Motyw logowania i rejestracji importował czcionkę z Google (`@import` w `kns.css`). Teraz używa kopii plików w zasobach motywu. | [keycloak/themes/kns/login/resources/](keycloak/themes/kns/login/resources/) |
+| Zaostrzenie CSP | `font-src 'self'`, `style-src 'self'`. W polityce nie ma żadnego zewnętrznego hosta. | [backend/app.py](backend/app.py) |
+| Serwowanie plików | Osobna ścieżka `/fonts/<plik>` z listą dozwolonych nazw (tylko 2 pliki `.woff2`, typ `font/woff2`, cache 30 dni). Reszta katalogu i próby wyjścia poza niego dają 404. | [backend/app.py](backend/app.py) (`font_file`) |
+| *(skutek dla RODO)* | Z polityki prywatności usunięto informację o przekazywaniu adresu IP do Google (punkty 5 i 6, por. BIOD-06). | [polityka-prywatnosci.html](polityka-prywatnosci.html) |
+
+**Weryfikacja (test automatyczny w Edge, 29/29 sprawdzeń zaliczonych):**
+- Na 8 stronach aplikacji oraz na stronach logowania i rejestracji Keycloaka przeglądarka nie wysyła ani jednego zapytania poza `localhost:8000` i `localhost:8180` (podgląd ruchu przez CDP).
+- Według silnika renderującego (`CSS.getPlatformFontsForNode`) tekst jest wyświetlany lokalną czcionką Inter, także polskie znaki (`Zażółć gęślą jaźń ŁÓDŹ`, plik `latin-ext`).
+- Pliki czcionek mają poprawny typ, a `/fonts/OFL.txt`, `/fonts/../.env` i nieznane nazwy dają 404.
+- Testy BIOD-04 do BIOD-07 nadal przechodzą.
+
 ---
 
 ### BIOD-09 – Enumeracja kont podczas rejestracji
@@ -247,6 +340,41 @@ Komunikaty „Ta nazwa użytkownika jest już zajęta” i „Konto z tym adrese
 W obecnej wersji (dane lokalne) skutki są pomijalne. Po wdrożeniu backendu stanie się to realnym wektorem.
 
 **Rekomendacja:** przy rejestracji z istniejącym adresem e-mail pokazywać neutralny komunikat („Jeśli adres jest poprawny, wysłaliśmy wiadomość z dalszymi krokami”) i wysyłać mail na ten adres. Unikalność nazwy użytkownika może zostać jawna, ale endpoint należy objąć rate-limitingiem.
+
+#### 🟢 Status: ograniczona, ryzyko szczątkowe zaakceptowane (24.12.2026)
+
+Opisany kod już nie istnieje: rejestrację prowadzi Keycloak. Sonda pokazała stan po zmianie architektury:
+
+| Formularz | Czy zdradza istnienie konta? |
+|---|---|
+| Logowanie | **Nie.** Ten sam komunikat dla złego hasła i nieistniejącego konta, także po blokadzie konta (BIOD-03). |
+| Reset hasła | **Nie.** Identyczna odpowiedź („Powinieneś otrzymywać wkrótce pocztę…”) niezależnie od tego, czy konto istnieje. |
+| Rejestracja | **Tak.** Keycloak odrzuca zajęty e-mail lub nazwę użytkownika z komunikatem. Nie ma opcji neutralnej odpowiedzi. |
+
+Rozważono trzy warianty:
+1. Rejestracja przez link e-mail z neutralnym komunikatem. Wymaga nadania backendowi w Keycloaku prawa zakładania i zmieniania kont (`manage-users`).
+2. Własne rozszerzenie Keycloaka w Javie.
+3. Ograniczenie skutków.
+
+Wybrano wariant 3, bo przy niskiej wadze podatności dwa pierwsze zwiększają uprawnienia backendu lub złożoność utrzymania bardziej, niż zmniejszają ryzyko.
+
+| Działanie | Wdrożenie | Gdzie |
+|---|---|---|
+| Ostrzejszy limit dla rejestracji | Wysłanie formularza rejestracji ma własny limit w nginx: 5 prób od razu, potem 1 na minutę z jednego IP (ok. 60 sprawdzeń adresów na godzinę zamiast 1200 przy ogólnym limicie). Logowanie i reset hasła nie są nim objęte. | [keycloak/nginx/nginx.conf](keycloak/nginx/nginx.conf) |
+| Ogólny limit prób | Nadal obowiązuje: 20 na minutę z IP dla wszystkich formularzy (BIOD-03). | jw. |
+| Czytelniejsze komunikaty | „Konto z tym adresem e-mail już istnieje. Jeśli to Twój adres, zaloguj się albo użyj opcji »Nie pamiętasz hasła?«” oraz „Ta nazwa użytkownika jest zajęta”. Nie zmieniają ryzyka, ale prowadzą prawowitego właściciela do odzyskania konta. | [messages_pl.properties](keycloak/themes/kns/login/messages/messages_pl.properties) |
+
+**Weryfikacja (test automatyczny, 8/8 sprawdzeń zaliczonych):**
+- Siódma szybka próba rejestracji z jednego IP dostaje 429 z polską stroną. Logowanie działa w tym czasie bez przeszkód.
+- Reset hasła i logowanie dają identyczne odpowiedzi dla istniejących i nieistniejących kont.
+- Żadne konto testowe nie powstało.
+
+**Ryzyko szczątkowe (zaakceptowane):**
+- Atakujący może sprawdzić około 60 adresów e-mail na godzinę z jednego adresu IP, więcej przy użyciu wielu adresów IP.
+- Nazwy użytkowników i tak są publiczne, bo podpisują opinie.
+- Zmiana e-maila w „Edytuj dane” też informuje o zajętym adresie, ale wymaga zalogowanego konta i podlega ogólnemu limitowi.
+
+Pełne usunięcie wymagałoby wariantu 1 lub 2.
 
 ---
 

@@ -1,0 +1,5 @@
+/* Style mapy (mapa_polska.svg) w osobnym pliku zamiast <style> w SVG – CSP bez 'unsafe-inline' (BIOD-07). */
+.region { cursor: pointer; stroke: #ffffff; stroke-width: 1.5; transition: fill 0.2s ease; }
+.region:hover, .region:focus { fill: #2563eb !important; stroke: #0f172a; stroke-width: 2.5; outline: none; }
+.high-contrast .region { fill: #3a3a3a !important; stroke: #ffd400 !important; }
+.high-contrast .region:hover, .high-contrast .region:focus { fill: #454545 !important; stroke: #ffd400 !important; }

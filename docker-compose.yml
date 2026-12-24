@@ -5,8 +5,17 @@
 #
 # Ruch do Keycloaka idzie przez nginx (usługa keycloak-proxy), który ogranicza liczbę
 # prób logowania z jednego adresu IP. Sam Keycloak nie jest dostępny z zewnątrz.
+# BIOD-06 (RODO): logi zawierają adresy IP, więc są przechowywane w ograniczonym rozmiarze –
+# Docker nadpisuje najstarsze wpisy (maks. 3 pliki po 5 MB na usługę).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
 services:
   keycloak:
+    logging: *logging
     image: quay.io/keycloak/keycloak:26.0.7
     # start-dev = tryb deweloperski (HTTP, wbudowana baza H2). Na produkcji: `start` + HTTPS + PostgreSQL.
     command: ["start-dev", "--import-realm"]
@@ -32,6 +41,7 @@ services:
   # nginx: limit prób logowania/rejestracji/resetu hasła z jednego IP (keycloak/nginx/nginx.conf)
   keycloak-proxy:
     image: nginx:1.27.3-alpine
+    logging: *logging
     ports:
       # Port dostępny tylko z tego komputera (nie z całej sieci lokalnej)
       - "127.0.0.1:8180:8080"
@@ -41,7 +51,7 @@ services:
     depends_on:
       - keycloak
 
-  # Jednorazowo po starcie: polityka haseł i ochrona przed brute force (keycloak/init/configure.sh)
+  # Jednorazowo po starcie: polityka haseł, ochrona przed brute force, usuwanie kont (keycloak/init/configure.sh)
   keycloak-init:
     image: quay.io/keycloak/keycloak:26.0.7
     entrypoint: ["/bin/bash", "/opt/kns-init/configure.sh"]
@@ -58,6 +68,7 @@ services:
   # Na produkcji zastąp go prawdziwym serwerem SMTP w ustawieniach realmu (Realm settings → Email).
   mailpit:
     image: axllent/mailpit:v1.21.8
+    logging: *logging
     ports:
       - "127.0.0.1:8025:8025"   # interfejs WWW skrzynki
     # port SMTP 1025 dostępny tylko w sieci Dockera (dla Keycloaka)

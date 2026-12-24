@@ -39,3 +39,18 @@ for REALM in kierunek-na-studia master; do
   $K update "realms/$REALM" -s "passwordPolicy=$POLICY" "${BRUTE_FORCE[@]}"
   echo "Realm $REALM: polityka haseł i ochrona przed brute force ustawione."
 done
+
+# BIOD-06 (RODO, art. 17 – prawo do usunięcia danych): użytkownik może sam usunąć konto.
+# Akcja „delete_account” jest uruchamiana z aplikacji (kc_action) i wymaga roli
+# account/delete-account, którą dostaje każde konto przez role domyślne realmu.
+APP_REALM=kierunek-na-studia
+$K update authentication/required-actions/delete_account -r "$APP_REALM" -s enabled=true
+$K add-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --cclientid account --rolename delete-account
+echo "Realm $APP_REALM: samodzielne usuwanie konta włączone."
+
+# Backend sprawdza, czy konto nadal istnieje, żeby usunąć opinie usuniętych kont.
+# Konto serwisowe klienta kns-web dostaje wyłącznie rolę odczytu realm-management/view-users.
+CLIENT_UUID=$($K get clients -r "$APP_REALM" -q clientId=kns-web --fields id --format csv --noquotes)
+$K update "clients/$CLIENT_UUID" -r "$APP_REALM" -s serviceAccountsEnabled=true
+$K add-roles -r "$APP_REALM" --uusername service-account-kns-web --cclientid realm-management --rolename view-users
+echo "Klient kns-web: konto serwisowe z rolą view-users (tylko odczyt)."

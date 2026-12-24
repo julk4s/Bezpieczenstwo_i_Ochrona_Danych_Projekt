@@ -9,10 +9,10 @@ Repozytorium stworzone na potrzeby projektu studenckiego na przedmiot Bezpiecze�
       └──────────── formularz logowania / rejestracji ─────────────────────────────────────────────────────►  • polityka haseł, blokada brute force
 ```
 
-- **Keycloak** przechowuje konta i hasła oraz pokazuje formularze logowania i rejestracji. Pilnuje polityki haseł (min. 12 znaków, czarna lista ok. 194 tys. popularnych haseł) i blokuje konto czasowo po 5 nieudanych próbach. Stoi za **nginx** (port 8180), który ogranicza liczbę prób logowania z jednego adresu IP (szczegóły: BIOD-03 w [AUDYT_BEZPIECZENSTWA.md](AUDYT_BEZPIECZENSTWA.md)).
+- **Keycloak** przechowuje konta i hasła oraz pokazuje formularze logowania i rejestracji. Pilnuje polityki haseł (min. 12 znaków, czarna lista ok. 194 tys. popularnych haseł) i blokuje konto czasowo po 5 nieudanych próbach. Stoi za **nginx** (port 8180), który ogranicza liczbę prób logowania z jednego adresu IP, a dla rejestracji stosuje osobny, ostrzejszy limit (szczegóły: BIOD-03 i BIOD-09 w [AUDYT_BEZPIECZENSTWA.md](AUDYT_BEZPIECZENSTWA.md)).
 - **Backend** (`backend/app.py`) jest klientem poufnym OpenID Connect (Authorization Code Flow + PKCE S256, `state`, `nonce`). Tokeny i sekret klienta zostają na serwerze. Przeglądarka dostaje tylko ciasteczko sesji `HttpOnly; SameSite=Lax`.
 - **Frontend** pyta `GET /api/me`, kto jest zalogowany. Wylogowanie to `POST /auth/logout` (z kontrolą nagłówka `Origin`), które kończy też sesję w Keycloaku.
-- Backend ustawia nagłówki bezpieczeństwa (CSP, `X-Content-Type-Options`, `Referrer-Policy` itd.) i serwuje tylko pliki strony, nigdy `.env` ani kodu backendu.
+- Backend ustawia nagłówki bezpieczeństwa (CSP bez `'unsafe-inline'`, Trusted Types, `frame-ancestors 'none'`, `X-Content-Type-Options`, `Referrer-Policy` itd.) i serwuje tylko pliki strony, nigdy `.env` ani kodu backendu. Dlatego w HTML i JS nie wolno używać atrybutów `style="…"` ani znaczników `<style>`: style należą do plików `.css`, a dynamiczne wartości ustawia się przez `element.style`.
 
 - **Strony Keycloaka** (logowanie, rejestracja, reset i zmiana hasła, edycja danych) używają motywu `keycloak/themes/kns`, który wygląda jak reszta strony. Są wyłącznie po polsku.
 - **Moje konto** (`moje-konto.html`): dane konta, przyciski „Edytuj dane” i „Zmień hasło” (otwierają formularz Keycloak przez `kc_action`), wylogowanie oraz lista własnych opinii z możliwością ich usunięcia.
@@ -29,6 +29,10 @@ Repozytorium stworzone na potrzeby projektu studenckiego na przedmiot Bezpiecze�
 | `POST /api/opinions` | dodanie opinii (zalogowany, JSON, kontrola `Origin`) |
 | `GET /api/my/opinions` | opinie zalogowanego użytkownika |
 | `DELETE /api/my/opinions/<id>` | usunięcie własnej opinii |
+| `POST /auth/delete-account` | usunięcie konta w Keycloaku (z ponownym podaniem hasła) razem z opiniami |
+
+### Prywatność (RODO)
+Klauzula informacyjna i zasady publikowania opinii są w `polityka-prywatnosci.html`. Użytkownik może sam usunąć konto na stronie „Moje konto”. Keycloak usuwa wtedy konto, a backend usuwa opinie i sesje: od razu po powrocie na stronę i dodatkowo co 15 minut dla kont, których nie ma już w Keycloaku. Do tego sprawdzenia klient `kns-web` ma konto serwisowe z rolą tylko do odczytu `view-users` (ustawia je `keycloak-init`).
 
 ### Odzyskiwanie hasła
 Na stronie logowania Keycloak jest link **„Nie pamiętasz hasła?”**. Po podaniu loginu lub e-maila Keycloak wysyła wiadomość z jednorazowym linkiem do ustawienia nowego hasła. Lokalnie wiadomości nie wychodzą do internetu: przechwytuje je **Mailpit**, a skrzynka jest pod adresem http://localhost:8025. Na produkcji trzeba w realmie ustawić prawdziwy serwer SMTP (Realm settings → Email).

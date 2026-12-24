@@ -201,7 +201,12 @@
       </div>
     </main>
 
-    <p class="kns-back"><a href="${properties.knsAppUrl!'/'}/">&larr; ${msg("knsBackToSite")}</a></p>
+    <#-- BIOD-06: klauzula informacyjna RODO przy formularzu zbierającym dane osobowe -->
+    <#if register??>
+      <p class="kns-privacy-note">${msg("knsRegisterPrivacy")} <a href="${properties.knsAppUrl!'/'}/polityka-prywatnosci.html" target="_blank" rel="noopener">${msg("knsPrivacy")}</a>.</p>
+    </#if>
+    <p class="kns-back"><a href="${properties.knsAppUrl!'/'}/">&larr; ${msg("knsBackToSite")}</a>
+      <span aria-hidden="true">&middot;</span> <a href="${properties.knsAppUrl!'/'}/polityka-prywatnosci.html">${msg("knsPrivacy")}</a></p>
 
     <@loginFooter.content/>
   </div>

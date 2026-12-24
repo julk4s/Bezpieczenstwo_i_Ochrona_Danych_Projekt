@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+import requests
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, redirect, request, send_from_directory, session
@@ -116,6 +117,16 @@ class SessionStore:
         with self._lock:
             return self._data.pop(sid, None)
 
+    def drop_user(self, sub: str) -> None:
+        """Kończy wszystkie sesje danego konta (np. po jego usunięciu)."""
+        with self._lock:
+            for sid in [sid for sid, e in self._data.items() if e["sub"] == sub]:
+                del self._data[sid]
+
+    def subs(self) -> set[str]:
+        with self._lock:
+            return {e["sub"] for e in self._data.values()}
+
     def _purge(self, now: float) -> None:
         expired = [
             sid for sid, e in self._data.items()
@@ -136,6 +147,75 @@ def current_session() -> dict | None:
     if entry is None:
         session.pop("sid", None)
     return entry
+
+
+# ------------------------------------------- usuwanie kont (RODO art. 17) -----
+# Konto usuwa Keycloak (akcja delete_account, z ponownym podaniem hasła), ale po usunięciu
+# nie wraca do aplikacji. Dlatego backend sam sprawdza, czy konto nadal istnieje, i usuwa
+# dane, które przechowuje (opinie, sesje):
+#   * od razu, gdy użytkownik wróci na stronę po usunięciu konta (/api/me),
+#   * okresowo (CLEANUP_INTERVAL), co obejmuje też konta usunięte przez administratora.
+# Konto serwisowe klienta ma w Keycloaku tylko rolę realm-management/view-users (odczyt).
+CLEANUP_INTERVAL = 15 * 60
+KEYCLOAK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+class KeycloakUsers:
+    def __init__(self) -> None:
+        self._token: str | None = None
+        self._expires = 0.0
+        self._lock = threading.Lock()
+
+    def _admin_token(self) -> str:
+        with self._lock:
+            if self._token and time.time() < self._expires - 30:
+                return self._token
+            r = requests.post(f"{ISSUER}/protocol/openid-connect/token", data={"grant_type": "client_credentials"},
+                              auth=(CLIENT_ID, CLIENT_SECRET), timeout=5)
+            r.raise_for_status()
+            data = r.json()
+            self._token, self._expires = data["access_token"], time.time() + int(data.get("expires_in", 60))
+            return self._token
+
+    def exists(self, sub: str) -> bool:
+        """True/False. Gdy nie da się tego ustalić (Keycloak niedostępny, brak uprawnień),
+        rzuca wyjątek – wtedy nic nie jest usuwane."""
+        if not KEYCLOAK_ID.fullmatch(sub or ""):
+            raise ValueError("nieprawidłowy identyfikator konta")
+        r = requests.get(f"{KEYCLOAK_URL}/admin/realms/{REALM}/users/{sub}",
+                         headers={"Authorization": f"Bearer {self._admin_token()}"}, timeout=5)
+        if r.status_code in (200, 404):
+            return r.status_code == 200
+        raise RuntimeError(f"Keycloak zwrócił HTTP {r.status_code}")
+
+
+kc_users = KeycloakUsers()
+
+
+def erase_user_data(sub: str) -> None:
+    removed = opinion_store.delete_all_for_user(sub)
+    store.drop_user(sub)
+    log.info("Usunięto dane konta %s (opinie: %d, sesje zakończone)", sub, removed)
+
+
+def cleanup_deleted_accounts() -> None:
+    """Usuwa opinie i sesje kont, których nie ma już w Keycloaku."""
+    for sub in opinion_store.user_subs() | store.subs():
+        try:
+            if not kc_users.exists(sub):
+                erase_user_data(sub)
+        except ValueError:
+            continue
+        except Exception as exc:  # Keycloak niedostępny – spróbujemy przy następnym przebiegu
+            log.warning("Sprzątanie usuniętych kont przerwane: %s", exc)
+            return
+
+
+def _cleanup_loop() -> None:
+    time.sleep(10)
+    while True:
+        cleanup_deleted_accounts()
+        time.sleep(CLEANUP_INTERVAL)
 
 
 # Przekierowanie po zalogowaniu tylko na własne podstrony (ochrona przed open redirect)
@@ -202,6 +282,25 @@ def account_action(name: str):
     session["kc_action"] = name
     try:
         return start_login(kc_action=kc_action, next_url="/moje-konto.html")
+    except Exception:
+        log.exception("Nie udało się połączyć z Keycloakiem")
+        return redirect("/moje-konto.html?akcja=blad")
+
+
+# BIOD-06 (RODO art. 17): usunięcie konta. POST z kontrolą Origin, żeby obca strona nie mogła
+# rozpocząć tej operacji. Keycloak pokazuje stronę z potwierdzeniem i usuwa konto, a po powrocie
+# (/auth/callback) backend usuwa opinie konta i kończy sesję.
+@app.post("/auth/delete-account")
+def delete_account():
+    if not is_same_origin_request():
+        abort(403)
+    entry = current_session()
+    if entry is None:
+        return redirect("/logowanie.html")
+    entry["pending_delete"] = True  # sprawdzane w /api/me po powrocie z Keycloaka
+    session["kc_action"] = "usun"
+    try:
+        return start_login(kc_action="delete_account", next_url="/moje-konto.html")
     except Exception:
         log.exception("Nie udało się połączyć z Keycloakiem")
         return redirect("/moje-konto.html?akcja=blad")
@@ -281,6 +380,16 @@ def me():
     entry = current_session()
     if entry is None:
         return jsonify(authenticated=False)
+    if entry.get("pending_delete"):
+        try:
+            deleted = not kc_users.exists(entry["sub"])
+        except Exception as exc:
+            log.warning("Nie udało się sprawdzić konta w Keycloaku: %s", exc)
+            deleted = False
+        if deleted:
+            erase_user_data(entry["sub"])
+            session.clear()
+            return jsonify(authenticated=False, deleted=True)
     return jsonify(authenticated=True, user=entry["user"])
 
 
@@ -363,6 +472,17 @@ def index():
     return send_from_directory(ROOT_DIR, "index.html")
 
 
+# BIOD-08: lokalne pliki czcionki – tylko te dwa pliki (bez dowolnych ścieżek w katalogu fonts/)
+FONT_FILES = {"inter-latin-wght-normal.woff2", "inter-latin-ext-wght-normal.woff2"}
+
+
+@app.get("/fonts/<name>")
+def font_file(name: str):
+    if name not in FONT_FILES:
+        abort(404)
+    return send_from_directory(ROOT_DIR / "fonts", name, mimetype="font/woff2", max_age=30 * 24 * 3600)
+
+
 @app.get("/<path:filename>")
 def public_file(filename: str):
     if "/" in filename or "\\" in filename or filename.startswith("."):
@@ -373,28 +493,48 @@ def public_file(filename: str):
 
 
 # --------------------------------------------- nagłówki bezpieczeństwa -----
-CSP = "; ".join([
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src https://fonts.gstatic.com",
-    "img-src 'self' data:",
-    "object-src 'self'",
-    "connect-src 'self'",
-    "base-uri 'self'",
-    f"form-action 'self' {origin_of(KEYCLOAK_URL)}",  # wylogowanie = POST, a potem przekierowanie do Keycloaka
-    "frame-ancestors 'self'",  # 'self' zamiast 'none', bo mapa.html osadza mapa_polska.svg w <object>
-])
+# BIOD-07: Content Security Policy i pozostałe nagłówki bezpieczeństwa.
+# Bez 'unsafe-inline' także dla stylów: style są tylko w plikach .css (atrybuty style="..."
+# i znaczniki <style> są blokowane; skrypt ustawia style wyłącznie przez CSSOM).
+def build_csp(frame_ancestors: str) -> str:
+    return "; ".join([
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "font-src 'self'",            # BIOD-08: czcionka z naszego serwera, nie z Google Fonts
+        "img-src 'self' data:",
+        "object-src 'self'",          # mapa.html osadza mapa_polska.svg w <object>
+        "frame-src 'self'",           # Chromium traktuje <object> z SVG jak ramkę – tylko własne zasoby
+        "connect-src 'self'",
+        "base-uri 'none'",
+        f"form-action 'self' {origin_of(KEYCLOAK_URL)}",  # wylogowanie/usunięcie konta = POST, potem Keycloak
+        f"frame-ancestors {frame_ancestors}",
+        # BIOD-04: przeglądarka odrzuca przypisanie zwykłego tekstu do innerHTML/outerHTML/
+        # insertAdjacentHTML/document.write. HTML można wstawić tylko przez jedyną politykę „kns”
+        # (setHTML() w scrypt.js), która przyjmuje wyłącznie fragmenty z auto-kodującego html`...`.
+        "require-trusted-types-for 'script'",
+        "trusted-types kns",
+        *(["upgrade-insecure-requests"] if USE_HTTPS else []),
+    ])
+
+
+# Żadna strona nie może być osadzona w ramce (ochrona przed clickjackingiem).
+# Wyjątek: mapa SVG, którą osadza nasza własna strona mapa.html.
+CSP = build_csp("'none'")
+CSP_EMBEDDABLE = build_csp("'self'")
+EMBEDDABLE = {"/mapa_polska.svg"}
 
 
 @app.after_request
 def security_headers(response):
-    response.headers["Content-Security-Policy"] = CSP
+    embeddable = request.path in EMBEDDABLE
+    response.headers["Content-Security-Policy"] = CSP_EMBEDDABLE if embeddable else CSP
+    response.headers["X-Frame-Options"] = "SAMEORIGIN" if embeddable else "DENY"  # starsze przeglądarki
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     if USE_HTTPS:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.path.startswith(("/api/", "/auth/")):
@@ -403,6 +543,14 @@ def security_headers(response):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=_cleanup_loop, name="kns-cleanup", daemon=True).start()
     port = urlsplit(APP_URL).port or 8000
     # Serwer deweloperski Flask – na produkcji uruchom aplikację przez serwer WSGI (np. waitress/gunicorn) za HTTPS.
-    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=port, debug=False)
+    from werkzeug.serving import WSGIRequestHandler
+
+    class QuietHandler(WSGIRequestHandler):
+        """BIOD-07: nagłówek Server bez wersji Werkzeuga i Pythona."""
+        def version_string(self) -> str:
+            return "kns"
+
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=port, debug=False, request_handler=QuietHandler)

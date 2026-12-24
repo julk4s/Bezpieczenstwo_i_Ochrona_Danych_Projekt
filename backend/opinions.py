@@ -189,6 +189,16 @@ class OpinionStore:
             raise
         return {"id": new_id, **data, "created_at": created}
 
+    def user_subs(self) -> set[str]:
+        """Identyfikatory kont, które mają opinie (do sprzątania danych usuniętych kont)."""
+        with self._connect() as db:
+            return {row[0] for row in db.execute("SELECT DISTINCT user_sub FROM opinions")}
+
+    def delete_all_for_user(self, user_sub: str) -> int:
+        """Usuwa wszystkie opinie konta (RODO art. 17 – usunięcie konta). Zwraca ich liczbę."""
+        with self._connect() as db:
+            return db.execute("DELETE FROM opinions WHERE user_sub = ?", (user_sub,)).rowcount
+
     def delete_for_user(self, user_sub: str, opinion_id: int) -> bool:
         """Usuwa opinię tylko wtedy, gdy należy do danego konta (ochrona przed IDOR)."""
         with self._connect() as db:

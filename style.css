@@ -1,3 +1,23 @@
+/* BIOD-08: czcionka Inter (SIL Open Font License 1.1, zob. fonts/OFL.txt) serwowana z naszego
+   serwera zamiast z Google Fonts – przeglądarka nie łączy się z żadnym zewnętrznym serwerem.
+   Wersja zmienna: jeden plik obejmuje grubości 100–900; latin-ext zawiera polskie znaki. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02AF,U+0304,U+0308,U+0329,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 :root {
   --bg: #f6f8fb;
   --surface: #ffffff;
@@ -780,3 +800,32 @@ p.success[hidden] { display: none; }
 body.high-contrast .rating-entry,
 body.high-contrast .account-data div { border-color: #ffd400 !important; }
 body.high-contrast .stars-static { color: #ffd400 !important; }
+
+/* ---------- BIOD-06: prywatność i usuwanie konta ---------- */
+.form-privacy { margin-top: 14px; color: var(--muted); font-size: calc(12.5px * var(--text-scale)); line-height: 1.5; }
+.account-danger { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+.account-danger h3 { font-size: calc(15px * var(--text-scale)); font-weight: 600; color: var(--danger); margin-bottom: 6px; }
+.account-danger p { color: var(--muted); font-size: calc(13px * var(--text-scale)); line-height: 1.5; margin-bottom: 12px; }
+.policy { max-width: 820px; }
+.policy section { margin-top: 28px; scroll-margin-top: 90px; }
+.policy h2 { font-size: calc(20px * var(--text-scale)); font-weight: 600; margin-bottom: 10px; }
+.policy p, .policy li { line-height: 1.65; font-size: calc(15px * var(--text-scale)); }
+.policy p + p { margin-top: 8px; }
+.policy ul { padding-left: 20px; margin-top: 8px; list-style: disc; }
+.policy li + li { margin-top: 4px; }
+.policy table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: calc(14px * var(--text-scale)); }
+.policy th, .policy td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.policy th { font-weight: 600; background: #f8fafc; }
+.policy .table-wrap { overflow-x: auto; }
+.policy .policy-meta { color: var(--muted); font-size: calc(13px * var(--text-scale)); margin-top: 32px; }
+
+/* ---------- BIOD-07: dawne style inline (CSP bez 'unsafe-inline') ---------- */
+.svg-sprite { display: none; }
+.pagination button.pager-current:disabled { opacity: 1; cursor: default; }
+.region-panel-title { margin-bottom: 16px; }
+.city-group { margin-bottom: 12px; }
+.city-name { font-size: 1rem; color: #2563eb; margin: 0 0 6px 0; }
+.city-unis { margin: 0; padding-left: 18px; color: #334155; list-style: disc; }
+.city-unis li { margin-bottom: 4px; }
+body.high-contrast .city-name { color: #ffd400; }
+body.high-contrast .city-unis { color: inherit; }
