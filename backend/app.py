@@ -309,6 +309,9 @@ def delete_account():
 
 @app.get("/auth/callback")
 def callback():
+    """Powrót z Keycloaka po logowaniu, rejestracji albo akcji konta: weryfikacja odpowiedzi,
+    nowa sesja serwerowa i przekierowanie. Hasło użytkownika nigdy nie trafia do backendu –
+    wpisuje się je tylko na stronie Keycloaka, który przechowuje jego skrót Argon2id."""
     action = session.pop("kc_action", None)
     if request.args.get("error"):
         log.warning("Keycloak zwrócił błąd: %s", request.args.get("error", "")[:100])
@@ -350,6 +353,8 @@ def callback():
 
 @app.post("/auth/logout")
 def logout():
+    """Wylogowanie: usunięcie sesji serwerowej i zakończenie sesji SSO w Keycloaku.
+    Tylko POST z naszej strony – obca strona nie może wylogować użytkownika (CSRF)."""
     if not is_same_origin_request():
         abort(403)
     sid = session.pop("sid", None)
@@ -378,6 +383,8 @@ def logged_out():
 
 @app.get("/api/me")
 def me():
+    """Kto jest zalogowany – jedyne źródło tej informacji dla skryptu strony.
+    Zwraca tylko nazwę, imię, nazwisko i e-mail; nigdy tokenów ani identyfikatora sesji."""
     entry = current_session()
     if entry is None:
         return jsonify(authenticated=False)
@@ -499,6 +506,7 @@ _gzip_lock = threading.Lock()
 
 
 def _accepts_gzip() -> bool:
+    """Czy przeglądarka przyjmuje gzip (nagłówek Accept-Encoding, z obsługą q=0 = „nie”)."""
     for part in request.headers.get("Accept-Encoding", "").split(","):
         token, _, params = part.strip().partition(";")
         if token.strip().lower() in ("gzip", "*"):
@@ -508,6 +516,7 @@ def _accepts_gzip() -> bool:
 
 
 def _gzipped(path: Path) -> tuple[float, int, bytes]:
+    """Skompresowana zawartość pliku; liczona raz i trzymana w pamięci, dopóki plik się nie zmieni."""
     st = path.stat()
     key = str(path)
     with _gzip_lock:

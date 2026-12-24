@@ -9,6 +9,13 @@
 #    (60 s, potem coraz dłużej, maks. 15 min); blokada tymczasowa, a nie stała,
 #    żeby atakujący nie mógł trwale zablokować cudzego konta,
 #  * to samo dla realmu master (panel administratora).
+#
+# Hashowanie haseł: hasła wpisuje się wyłącznie na stronach Keycloaka – ani przeglądarka
+# (scrypt.js), ani backend (app.py) ich nie widzą. Keycloak 26 zapisuje w bazie tylko skrót
+# Argon2id (domyślny algorytm, zalecany przez OWASP): losowa sól dla każdego hasła,
+# 5 iteracji, 7 MiB pamięci, skrót 32 bajty. Algorytm można wymusić w polityce, dopisując
+# np. „and hashAlgorithm(argon2)”. Po zmianie parametrów Keycloak przelicza skrót przy
+# najbliższym logowaniu użytkownika.
 set -euo pipefail
 
 K=/opt/keycloak/bin/kcadm.sh

@@ -1,20 +1,39 @@
 "use strict";
+/* =============================================================================
+ * Kierunek na Studia – wspólny skrypt wszystkich podstron.
+ *
+ * Bezpieczeństwo – co gdzie jest:
+ *  • Hasła NIE są przetwarzane ani hashowane w przeglądarce. Logowanie, rejestracja oraz
+ *    zmiana i reset hasła odbywają się na stronach Keycloaka, który przechowuje wyłącznie
+ *    skróty haseł Argon2id (szczegóły: keycloak/init/configure.sh). Ten skrypt nie widzi
+ *    haseł ani tokenów – dostaje od backendu tylko informację, kto jest zalogowany.
+ *  • Każdy fragment HTML powstaje szablonem html`...` i trafia do strony przez setHTML() (BIOD-04).
+ *  • Dane z sieci i z localStorage są sprawdzane schematem przed użyciem (BIOD-05).
+ *  • Style elementów ustawiane są tylko przez CSSOM, bo CSP blokuje style inline (BIOD-07).
+ *
+ * Sekcje:  1. Narzędzia            2. Bezpieczne wstawianie HTML   3. Dane GUS
+ *          4. Wykresy i stronicowanie  5. Strona główna i uczelnie  6. Wyszukiwarka kierunków
+ *          7. Mapa województw      8. Walidacja danych z zewnątrz   9. Opinie i ranking
+ *         10. Formularz opinii    11. Nawigacja                   12. Ułatwienia dostępu
+ *         13. Logowanie           14. Moje konto                  15. Uruchomienie
+ * ========================================================================== */
+
+/* ---------- 1. Narzędzia ---------- */
 
 const DATA_URL = "dane_studenci.json";
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 10; // wierszy na stronę w tabelach
 
+// Stan współdzielony przez wszystkie podstrony
 const state = {
   loaded: false,
-  universities: [],
-  records: [],
+  universities: [],          // uczelnie: nazwa, miasto, województwo, suma studentów
+  records: [],               // rekordy GUS: uczelnia × kierunek × stopień
   uniPage: 1,
   majPage: 1,
   majFilters: { q: "", city: "", woj: "", uni: "", deg: "" },
-  rankTab: "majors",
-  mapTab: "woj",
-  selectedRegion: null,
-  rating: 0,
-  opinions: [],             // opinie wszystkich użytkowników (z backendu)
+  rankTab: "majors",         // majors | unis | ratings
+  rating: 0,                 // liczba gwiazdek wybrana w formularzu opinii
+  opinions: [],              // opinie wszystkich użytkowników (z backendu)
   opinionsStatus: "loading", // loading | ok | offline
 };
 
@@ -23,36 +42,95 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const collator = new Intl.Collator("pl", { sensitivity: "base" });
 const fmt = new Intl.NumberFormat("pl-PL");
 
-const pick = (obj, keys, fallback = "") => {
-  for (const k of keys) if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") return obj[k];
-  return fallback;
+// Elementy istnieją tylko na niektórych podstronach – brak elementu oznacza „nic nie rób”
+const setText = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+const setHidden = (sel, hidden) => { const el = $(sel); if (el) el.hidden = hidden; };
+
+// Wyszukiwanie bez względu na wielkość liter, z polskimi znakami
+const lowerPl = (s) => s.toLocaleLowerCase("pl-PL");
+const includesPl = (text, query) => lowerPl(text).includes(lowerPl(query));
+
+// Posortowana lista unikalnych, niepustych wartości
+const unique = (arr) => [...new Set(arr.filter(Boolean))].sort(collator.compare);
+
+// GET do własnego API: z ciasteczkiem sesji i bez cache (odpowiedź zależy od zalogowanego)
+const apiGet = (url) => fetch(url, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+
+// Listy <select>/<datalist> budowane z obiektów Option – wartości nigdy nie są parsowane jako HTML
+function fillSelect(select, values, placeholder) {
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(new Option(placeholder, ""), ...values.map((v) => new Option(v, v)));
+  if (values.includes(current)) select.value = current;
+}
+
+function fillDatalist(list, values) {
+  if (!list) return;
+  list.replaceChildren(...values.map((value) => Object.assign(document.createElement("option"), { value })));
+}
+
+/* ---------- 2. Bezpieczne wstawianie HTML (BIOD-04) ----------
+ * Każdy fragment HTML budujemy szablonem html`...`, który SAM koduje każdą wstawianą
+ * wartość (${...}). Nie trzeba pamiętać o escapeHtml(), więc nie da się o nim zapomnieć.
+ * Bez kodowania wstawiane są tylko fragmenty, które same powstały z html`...` (SafeHtml).
+ * Do DOM trafia to wyłącznie przez setHTML(). Nagłówek CSP z „require-trusted-types-for”
+ * sprawia, że przeglądarka odrzuca każde inne przypisanie tekstu do innerHTML. */
+
+// Koduje wszystkie 5 znaków specjalnych HTML – bezpieczne także w wartościach atrybutów
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// Znacznik „ten tekst to już bezpieczny HTML” – tworzy go wyłącznie funkcja html``
+class SafeHtml {
+  constructor(value) { this.value = value; Object.freeze(this); }
+  get isEmpty() { return this.value.trim() === ""; }
+}
+
+// Wartość wstawiana do szablonu: SafeHtml bez zmian, tablice łączone, null/false pomijane, reszta kodowana
+const toHtml = (v) => {
+  if (v instanceof SafeHtml) return v.value;
+  if (Array.isArray(v)) return v.map(toHtml).join("");
+  if (v === null || v === undefined || v === false) return "";
+  return escapeHtml(v);
 };
 
+function html(strings, ...values) {
+  return new SafeHtml(strings.reduce((out, str, i) => out + toHtml(values[i - 1]) + str));
+}
+
+const setHTML = (() => {
+  // Jedyna polityka Trusted Types na stronie. Jest dostępna tylko w tym domknięciu i przyjmuje
+  // wyłącznie wynik html`...`, więc zwykły tekst nie może trafić do innerHTML.
+  const policy = window.trustedTypes?.createPolicy?.("kns", { createHTML: (s) => s }) ?? null;
+  return (el, fragment) => {
+    if (!(fragment instanceof SafeHtml)) throw new TypeError("setHTML: dozwolony jest tylko szablon html`...`");
+    el.innerHTML = policy ? policy.createHTML(fragment.value) : fragment.value;
+  };
+})();
+
+/* ---------- 3. Dane GUS (dane_studenci.json) ---------- */
+
+// "1 234,5" -> 1234.5; wszystko, co nie jest liczbą -> 0
 const toNum = (v) => {
   const n = Number(String(v).replace(/\s/g, "").replace(",", "."));
   return Number.isFinite(n) ? n : 0;
 };
 
+// Rekord eksportu GUS -> obiekt z krótkimi nazwami pól (nazwy uczelni w danych mają spacje na końcu)
 function normaliseRecord(r) {
+  const text = (key) => String(r[key] ?? "").trim();
   return {
-    uczelnia: String(pick(r, ["uczelnia", "nazwa_uczelni", "university", "nazwa"])).trim(),
-    miasto: String(pick(r, ["miasto", "city"])).trim(),
-    wojewodztwo: String(pick(r, ["wojewodztwo", "województwo", "region"])).trim(),
-    kierunek: String(pick(r, ["kierunek_studiów", "kierunek", "nazwa_kierunku", "major"])).trim(),
-    stopien: String(pick(r, ["rodzaj_studiów", "stopien", "stopień", "poziom", "degree"])).trim(),
-    studenci: toNum(pick(r, ["wartość", "studenci", "liczba_studentow", "liczba_studentów", "students"], 0)),
+    uczelnia: text("uczelnia"),
+    miasto: text("miasto"),
+    wojewodztwo: text("województwo"),
+    kierunek: text("kierunek_studiów"),
+    stopien: text("rodzaj_studiów"),
+    studenci: toNum(r["wartość"] ?? 0),
   };
 }
 
-function normaliseUniversity(u) {
-  return {
-    nazwa: String(pick(u, ["nazwa", "uczelnia", "nazwa_uczelni", "name"])).trim(),
-    miasto: String(pick(u, ["miasto", "city"])).trim(),
-    wojewodztwo: String(pick(u, ["wojewodztwo", "województwo", "region"])).trim(),
-    studenci: toNum(pick(u, ["liczba_studentow", "liczba_studentów", "studenci", "students"], 0)),
-  };
-}
-
+// Suma studentów wszystkich kierunków danej uczelni (uczelnia = nazwa + miasto)
 function aggregateUniversities(records) {
   const map = new Map();
   for (const r of records) {
@@ -67,82 +145,32 @@ function aggregateUniversities(records) {
 
 async function loadData() {
   try {
-    const res = await fetch(DATA_URL, { cache: "no-cache" }); // BIOD-11: rewalidacja ETag (304) zamiast pobierania 4 MB za każdym razem
+    // "no-cache" = przeglądarka sprawdza ETag i przy braku zmian dostaje 304 zamiast 4 MB (BIOD-11)
+    const res = await fetch(DATA_URL, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-
-    const rawRecords = Array.isArray(json) ? json : json.kierunki || json.records || [];
-    state.records = rawRecords.map(normaliseRecord).filter((r) => r.uczelnia || r.kierunek);
-
-    const rawUnis = !Array.isArray(json) && Array.isArray(json.uczelnie) ? json.uczelnie : null;
-    state.universities = rawUnis
-      ? rawUnis.map(normaliseUniversity).filter((u) => u.nazwa)
-      : aggregateUniversities(state.records);
-
-    state.loaded = state.universities.length > 0 || state.records.length > 0;
+    if (!Array.isArray(json)) throw new TypeError("Plik danych powinien zawierać tablicę rekordów");
+    state.records = json.filter(isPlainObject).map(normaliseRecord).filter((r) => r.uczelnia || r.kierunek);
+    state.universities = aggregateUniversities(state.records);
+    state.loaded = state.records.length > 0;
   } catch (err) {
     console.error("Błąd podczas ładowania danych:", err);
     state.loaded = false;
   }
 }
 
-const unique = (arr) => [...new Set(arr.filter(Boolean))].sort(collator.compare);
-
-function fillSelect(select, values, placeholder) {
-  if (!select) return;
-  const current = select.value;
-  select.replaceChildren(new Option(placeholder, ""));
-  values.forEach((v) => select.append(new Option(v, v)));
-  if (values.includes(current)) select.value = current;
+// Komunikat „brak danych” na podstronach, gdy pliku nie udało się wczytać
+function renderAlerts() {
+  const tpl = $("#alert-template");
+  $$(".data-alert").forEach((el) => {
+    el.hidden = state.loaded;
+    if (!state.loaded && tpl && !el.childElementCount) el.append(tpl.content.cloneNode(true));
+  });
 }
 
-function fillDatalist(list, values) {
-  if (!list) return;
-  list.replaceChildren(...values.map((value) => {
-    const option = document.createElement("option");
-    option.value = value;
-    return option;
-  }));
-}
+/* ---------- 4. Wykresy i stronicowanie ---------- */
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
-/* ---------- Bezpieczne wstawianie HTML (BIOD-04) ----------
- * Każdy fragment HTML budujemy szablonem html`...`, który SAM koduje każdą wstawianą
- * wartość (${...}). Nie trzeba pamiętać o escapeHtml(), więc nie da się o nim zapomnieć.
- * Bez kodowania wstawiane są tylko fragmenty, które same powstały z html`...` (SafeHtml).
- * Do DOM trafia to wyłącznie przez setHTML(). Nagłówek CSP z „require-trusted-types-for”
- * sprawia, że przeglądarka odrzuca każde inne przypisanie tekstu do innerHTML. */
-class SafeHtml {
-  constructor(value) { this.value = value; Object.freeze(this); }
-  get isEmpty() { return this.value.trim() === ""; }
-}
-
-const toHtml = (v) => {
-  if (v instanceof SafeHtml) return v.value;
-  if (Array.isArray(v)) return v.map(toHtml).join("");
-  if (v === null || v === undefined || v === false) return "";
-  return escapeHtml(v);
-};
-
-function html(strings, ...values) {
-  let out = strings[0];
-  values.forEach((v, i) => { out += toHtml(v) + strings[i + 1]; });
-  return new SafeHtml(out);
-}
-
-const setHTML = (() => {
-  // Jedyna polityka Trusted Types na stronie. Jest dostępna tylko w tym domknięciu i przyjmuje
-  // wyłącznie wynik html`...`, więc zwykły tekst nie może trafić do innerHTML.
-  const policy = window.trustedTypes?.createPolicy?.("kns", { createHTML: (s) => s }) ?? null;
-  return (el, fragment) => {
-    if (!(fragment instanceof SafeHtml)) throw new TypeError("setHTML: dozwolony jest tylko szablon html`...`");
-    el.innerHTML = policy ? policy.createHTML(fragment.value) : fragment.value;
-  };
-})();
-
+// Przyciski „poprzednia / następna strona”; zwraca liczbę stron
 function renderPager(name, page, total, onChange) {
   const el = $(`[data-pager="${name}"]`);
   if (!el) return 1;
@@ -158,6 +186,14 @@ function renderPager(name, page, total, onChange) {
   return pages;
 }
 
+// Fragment tabeli dla bieżącej strony (poprawia numer strony, gdy wyników ubyło)
+function paginate(list, name, pageKey, rerender) {
+  const pages = renderPager(name, state[pageKey], list.length, (p) => { state[pageKey] = p; rerender(); });
+  state[pageKey] = Math.min(state[pageKey], pages);
+  return list.slice((state[pageKey] - 1) * PAGE_SIZE, state[pageKey] * PAGE_SIZE);
+}
+
+// Wykres słupkowy rankingu (Top 3 / Top 5)
 function rankingMarkup(items, unit = "studentów") {
   const max = Math.max(1, ...items.map((i) => i.value));
   return html`${items.map(
@@ -183,33 +219,24 @@ function applyBarHeights(root) {
   });
 }
 
+// Kierunki z największą łączną liczbą studentów
 function topMajors(limit) {
   const totals = new Map();
   for (const r of state.records) {
-    if (!r.kierunek) continue;
-    totals.set(r.kierunek, (totals.get(r.kierunek) || 0) + r.studenci);
+    if (r.kierunek) totals.set(r.kierunek, (totals.get(r.kierunek) || 0) + r.studenci);
   }
-  return [...totals.entries()]
-    .map(([name, value]) => ({ name, value }))
-    .sort((a, b) => b.value - a.value)
-    .slice(0, limit);
+  return [...totals].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, limit);
 }
 
-function renderAlerts() {
-  const tpl = $("#alert-template");
-  $$(".data-alert").forEach((el) => {
-    el.hidden = state.loaded;
-    if (!state.loaded && tpl && !el.childElementCount) el.append(tpl.content.cloneNode(true));
-  });
-}
+/* ---------- 5. Strona główna: statystyki i lista uczelni ---------- */
 
 function renderStats() {
   if (!state.loaded) return;
-  const students = state.universities.reduce((s, u) => s + u.studenci, 0);
-  if ($("#stat-uni")) $("#stat-uni").textContent = fmt.format(state.universities.length);
-  if ($("#stat-students")) $("#stat-students").textContent = fmt.format(students);
-  if ($("#stat-majors")) $("#stat-majors").textContent = fmt.format(unique(state.records.map((r) => r.kierunek)).length);
-  if ($("#uni-sub")) $("#uni-sub").textContent = `${fmt.format(state.universities.length)} uczelni w zbiorze`;
+  const unis = fmt.format(state.universities.length);
+  setText("#stat-uni", unis);
+  setText("#stat-students", fmt.format(state.universities.reduce((s, u) => s + u.studenci, 0)));
+  setText("#stat-majors", fmt.format(unique(state.records.map((r) => r.kierunek)).length));
+  setText("#uni-sub", `${unis} uczelni w zbiorze`);
 
   const top3 = topMajors(3);
   const top3List = $("#top3-list");
@@ -218,7 +245,7 @@ function renderStats() {
     setHTML(top3List, rankingMarkup(top3));
     applyBarHeights(top3List);
   }
-  if ($("#top3-empty")) $("#top3-empty").hidden = top3.length > 0;
+  setHidden("#top3-empty", top3.length > 0);
 }
 
 function initUniversities() {
@@ -226,6 +253,7 @@ function initUniversities() {
   if (!q || !woj || !city || !sort) return;
 
   fillSelect(woj, unique(state.universities.map((u) => u.wojewodztwo)), "Wszystkie");
+  // Podpowiedzi miast zawężone do wybranego województwa
   const refreshCities = () => {
     const src = woj.value ? state.universities.filter((u) => u.wojewodztwo === woj.value) : state.universities;
     fillDatalist($("#uni-city-options"), unique(src.map((u) => u.miasto)));
@@ -237,21 +265,14 @@ function initUniversities() {
   woj.addEventListener("change", () => { refreshCities(); update(); });
   city.addEventListener("input", update);
   sort.addEventListener("change", update);
-  
-  const clearBtn = $("#uni-clear");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      q.value = ""; woj.value = ""; city.value = ""; refreshCities(); sort.value = "name-asc"; update();
-    });
-  }
+  $("#uni-clear")?.addEventListener("click", () => {
+    q.value = ""; woj.value = ""; city.value = ""; sort.value = "name-asc"; refreshCities(); update();
+  });
 
-  const heroSearch = $("#hero-search");
+  // Wyszukiwarka w nagłówku strony głównej wypełnia filtr tabeli i przewija do niej
+  const heroSearch = $("#hero-search"), heroInput = $("#hero-search-input");
   if (heroSearch) {
-    const heroInput = $("#hero-search-input");
-    const syncHeroSearch = () => {
-      if (heroInput) q.value = heroInput.value.trim();
-      update();
-    };
+    const syncHeroSearch = () => { if (heroInput) q.value = heroInput.value.trim(); update(); };
     heroInput?.addEventListener("input", syncHeroSearch);
     heroSearch.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -263,37 +284,31 @@ function initUniversities() {
   renderUniversities();
 }
 
+const UNI_SORTERS = {
+  "name-asc": (a, b) => collator.compare(a.nazwa, b.nazwa),
+  "name-desc": (a, b) => collator.compare(b.nazwa, a.nazwa),
+  "students-desc": (a, b) => b.studenci - a.studenci,
+  "students-asc": (a, b) => a.studenci - b.studenci,
+};
+
 function renderUniversities() {
-  const qEl = $("#uni-q"), wojEl = $("#uni-woj"), cityEl = $("#uni-city"), sortEl = $("#uni-sort");
-  if (!qEl || !wojEl || !cityEl || !sortEl) return;
-
-  const q = qEl.value.trim().toLowerCase();
-  const woj = wojEl.value, city = cityEl.value, sort = sortEl.value;
-
-  let list = state.universities.filter(
-    (u) => (!q || u.nazwa.toLowerCase().includes(q)) && (!woj || u.wojewodztwo === woj) &&
-      (!city || u.miasto.toLocaleLowerCase("pl-PL").includes(city.toLocaleLowerCase("pl-PL")))
-  );
-  const sorters = {
-    "name-asc": (a, b) => collator.compare(a.nazwa, b.nazwa),
-    "name-desc": (a, b) => collator.compare(b.nazwa, a.nazwa),
-    "students-desc": (a, b) => b.studenci - a.studenci,
-    "students-asc": (a, b) => a.studenci - b.studenci,
-  };
-  if (sorters[sort]) list.sort(sorters[sort]);
-
-  const pages = renderPager("uni", state.uniPage, list.length, (p) => { state.uniPage = p; renderUniversities(); });
-  state.uniPage = Math.min(state.uniPage, pages);
-  const slice = list.slice((state.uniPage - 1) * PAGE_SIZE, state.uniPage * PAGE_SIZE);
-
   const tbody = $("#uni-tbody");
-  if (tbody) {
-    setHTML(tbody, html`${slice.map((u) =>
-      html`<tr><td class="strong">${u.nazwa}</td><td>${u.miasto}</td><td>${u.wojewodztwo}</td><td class="num">${fmt.format(u.studenci)}</td></tr>`)}`);
-  }
-  const emptyEl = $("#uni-empty");
-  if (emptyEl) emptyEl.hidden = slice.length > 0;
+  if (!tbody) return;
+  const q = $("#uni-q").value.trim(), woj = $("#uni-woj").value, city = $("#uni-city").value;
+  const list = state.universities.filter(
+    (u) => (!q || includesPl(u.nazwa, q)) && (!woj || u.wojewodztwo === woj) && (!city || includesPl(u.miasto, city))
+  );
+  list.sort(UNI_SORTERS[$("#uni-sort").value] || UNI_SORTERS["name-asc"]);
+
+  const slice = paginate(list, "uni", "uniPage", renderUniversities);
+  setHTML(tbody, html`${slice.map((u) =>
+    html`<tr><td class="strong">${u.nazwa}</td><td>${u.miasto}</td><td>${u.wojewodztwo}</td><td class="num">${fmt.format(u.studenci)}</td></tr>`)}`);
+  setHidden("#uni-empty", slice.length > 0);
 }
+
+/* ---------- 6. Wyszukiwarka kierunków (kierunki.html) ---------- */
+
+const EMPTY_MAJOR_FILTERS = { q: "", city: "", woj: "", uni: "", deg: "" };
 
 function initMajors() {
   const r = state.records;
@@ -302,152 +317,175 @@ function initMajors() {
   fillDatalist($("#list-uczelnie"), unique(r.map((x) => x.uczelnia)));
   fillSelect($("#maj-deg"), unique(r.map((x) => x.stopien)), "Wszystkie");
 
+  // Filtry są stosowane dopiero po kliknięciu „Szukaj” (submit), nie przy każdym znaku
   const form = $("#major-form");
-  if (form) {
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      state.majFilters = {
-        q: ($("#input-kierunek")?.value || "").trim().toLowerCase(),
-        city: $("#maj-city")?.value || "",
-        woj: $("#maj-woj")?.value || "",
-        uni: $("#maj-uni")?.value || "",
-        deg: $("#maj-deg")?.value || "",
-      };
-      state.majPage = 1;
-      renderMajors();
-    });
-  }
-
-  const clearBtn = $("#maj-clear");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      if (form) form.reset();
-      state.majFilters = { q: "", city: "", woj: "", uni: "", deg: "" };
-      state.majPage = 1;
-      renderMajors();
-    });
-  }
-
-  const sortEl = $("#maj-sort");
-  if (sortEl) {
-    sortEl.addEventListener("change", () => { state.majPage = 1; renderMajors(); });
-  }
+  const value = (sel) => $(sel)?.value || "";
+  form?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    state.majFilters = { q: value("#input-kierunek").trim(), city: value("#maj-city"), woj: value("#maj-woj"), uni: value("#maj-uni"), deg: value("#maj-deg") };
+    state.majPage = 1;
+    renderMajors();
+  });
+  $("#maj-clear")?.addEventListener("click", () => {
+    form?.reset();
+    state.majFilters = { ...EMPTY_MAJOR_FILTERS };
+    state.majPage = 1;
+    renderMajors();
+  });
+  $("#maj-sort")?.addEventListener("change", () => { state.majPage = 1; renderMajors(); });
 
   renderMajors();
 }
 
+const MAJOR_SORTERS = {
+  "students-desc": (a, b) => b.studenci - a.studenci,
+  "students-asc": (a, b) => a.studenci - b.studenci,
+  "name-asc": (a, b) => collator.compare(a.kierunek, b.kierunek),
+  "city-asc": (a, b) => collator.compare(a.miasto, b.miasto),
+};
+
 function renderMajors() {
   const f = state.majFilters;
-  const sort = $("#maj-sort")?.value || "students-desc";
-  let list = state.records.filter(
+  const list = state.records.filter(
     (r) =>
-      (!f.q || r.kierunek.toLowerCase().includes(f.q)) &&
-      (!f.city || r.miasto.toLocaleLowerCase("pl-PL").includes(f.city.toLocaleLowerCase("pl-PL"))) &&
+      (!f.q || includesPl(r.kierunek, f.q)) &&
+      (!f.city || includesPl(r.miasto, f.city)) &&
       (!f.woj || r.wojewodztwo === f.woj) &&
-      (!f.uni || r.uczelnia.toLocaleLowerCase("pl-PL").includes(f.uni.toLocaleLowerCase("pl-PL"))) &&
+      (!f.uni || includesPl(r.uczelnia, f.uni)) &&
       (!f.deg || r.stopien === f.deg)
   );
-  const sorters = {
-    "students-desc": (a, b) => b.studenci - a.studenci,
-    "students-asc": (a, b) => a.studenci - b.studenci,
-    "name-asc": (a, b) => collator.compare(a.kierunek, b.kierunek),
-    "city-asc": (a, b) => collator.compare(a.miasto, b.miasto),
-  };
-  if (sorters[sort]) list.sort(sorters[sort]);
+  list.sort(MAJOR_SORTERS[$("#maj-sort")?.value] || MAJOR_SORTERS["students-desc"]);
+  setText("#maj-count", state.loaded ? `${fmt.format(list.length)} pasujących rekordów` : "Brak wczytanych rekordów");
 
-  const countEl = $("#maj-count");
-  if (countEl) countEl.textContent = state.loaded ? `${fmt.format(list.length)} pasujących rekordów` : "Brak wczytanych rekordów";
-
-  const pages = renderPager("maj", state.majPage, list.length, (p) => { state.majPage = p; renderMajors(); });
-  state.majPage = Math.min(state.majPage, pages);
-  const slice = list.slice((state.majPage - 1) * PAGE_SIZE, state.majPage * PAGE_SIZE);
-
+  const slice = paginate(list, "maj", "majPage", renderMajors);
   const tbody = $("#maj-tbody");
   if (tbody) {
     setHTML(tbody, html`${slice.map((r) =>
       html`<tr><td>${r.miasto}</td><td>${r.uczelnia}</td><td class="strong">${r.kierunek}</td><td>${r.stopien}</td><td class="num">${fmt.format(r.studenci)}</td></tr>`)}`);
   }
-  const emptyEl = $("#maj-empty");
-  if (emptyEl) emptyEl.hidden = slice.length > 0;
+  setHidden("#maj-empty", slice.length > 0);
 }
 
-function initMap() {
-  $$("[data-map-tab]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      state.mapTab = btn.dataset.mapTab;
-      state.selectedRegion = null;
-      $$("[data-map-tab]").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      const hintTitle = $("#region-hint-title");
-      if (hintTitle) hintTitle.textContent = state.mapTab === "woj" ? "Wybierz województwo" : "Wybierz miasto";
-      renderMap();
-    })
-  );
-  renderMap();
+/* ---------- 7. Mapa województw (mapa.html + mapa_polska.svg) ---------- */
+
+// "Województwo Łódzkie" -> "lodzkie" (taki sam klucz jak data-region w pliku SVG)
+function normalizeRegionName(name) {
+  if (!name) return "";
+  return lowerPl(String(name).trim())
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/ł/g, "l")
+    .replace(/^wojewodztwo\s+/, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
-function groupUniversities(key) {
-  const groups = new Map();
-  for (const u of state.universities) {
-    const k = u[key] || "—";
-    const g = groups.get(k) || { name: k, unis: [], students: 0 };
-    g.unis.push(u);
-    g.students += u.studenci;
-    groups.set(k, g);
-  }
-  return [...groups.values()].sort((a, b) => b.students - a.students);
-}
+const capitalizeFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
 
-function renderMap() {
-  const list = $("#region-list");
-  if (!list) return;
+// Panel obok mapy: miasta i uczelnie wybranego województwa
+function renderRegionSidePanel(container, regionName, wojInfo) {
+  if (!container) return;
 
-  if (!state.loaded) {
-    list.hidden = true;
-    if ($("#map-placeholder")) $("#map-placeholder").hidden = false;
+  // Nazwa województwa pochodzi z dane_studenci.json albo z atrybutu w mapa_polska.svg,
+  // więc jest kodowana tak samo jak każda inna wartość (BIOD-04)
+  if (!wojInfo || Object.keys(wojInfo.cities).length === 0) {
+    setHTML(container, html`
+      <div class="empty">
+        <span class="empty-icon"><svg class="icon"><use href="#i-file"/></svg></span>
+        <p class="empty-title">Województwo ${capitalizeFirst(regionName)}</p>
+        <p class="empty-text">Brak danych o szkołach wyższych w wybranym regionie.</p>
+      </div>`);
     return;
   }
-  if ($("#map-placeholder")) $("#map-placeholder").hidden = true;
-  list.hidden = false;
 
-  const groups = groupUniversities(state.mapTab === "woj" ? "wojewodztwo" : "miasto");
-  setHTML(list, html`${groups.map(
-    (g) => html`<li><button type="button" aria-pressed="${String(state.selectedRegion === g.name)}" data-region="${g.name}">
-        <strong>${g.name}</strong>
-        <span>${g.unis.length} uczelni · ${fmt.format(g.students)} studentów</span>
-      </button></li>`
-  )}`);
-
-  $$("button[data-region]", list).forEach((btn) =>
-    btn.addEventListener("click", () => {
-      state.selectedRegion = btn.dataset.region;
-      renderMap();
-      renderRegionDetail(groups.find((g) => g.name === state.selectedRegion));
-    })
-  );
+  setHTML(container, html`
+    <div class="region-detail-content">
+      <p class="eyebrow">Szczegóły regionu</p>
+      <h2 class="card-title region-panel-title">Województwo ${wojInfo.prettyName}</h2>
+      ${Object.entries(wojInfo.cities).map(([cityName, uniSet]) => html`
+        <div class="city-group">
+          <h3 class="city-name">${cityName}</h3>
+          <ul class="city-unis">
+            ${[...uniSet].map((uni) => html`<li>${uni}</li>`)}
+          </ul>
+        </div>`)}
+    </div>`);
 }
 
-function renderRegionDetail(group) {
-  if (!group || !$("#region-detail")) return;
-  const unis = [...group.unis].sort((a, b) => b.studenci - a.studenci);
-  setHTML($("#region-detail"), html`
-    <p class="eyebrow">${state.mapTab === "woj" ? "Województwo" : "Miasto"}</p>
-    <h2>${group.name}</h2>
-    <div class="detail-stats">
-      <div><p>Uczelnie</p><p>${fmt.format(unis.length)}</p></div>
-      <div><p>Studenci</p><p>${fmt.format(group.students)}</p></div>
-    </div>
-    <ul class="detail-list">
-      ${unis.map((u) => html`<li><span>${u.nazwa}</span><strong>${fmt.format(u.studenci)}</strong></li>`)}
-    </ul>`);
+function initMapModule() {
+  const mapObject = $("#poland-map");
+  if (!mapObject) return;
+  const mapWrapper = $("#map-wrapper"), tooltip = $("#map-tooltip"), regionDetail = $("#region-detail");
+
+  // województwo -> { prettyName, cities: { miasto -> Set(uczelnie) } }
+  const mappedData = new Map();
+  for (const row of state.records) {
+    if (!row.wojewodztwo || !row.uczelnia) continue;
+    const key = normalizeRegionName(row.wojewodztwo);
+    if (!mappedData.has(key)) mappedData.set(key, { prettyName: capitalizeFirst(row.wojewodztwo), cities: {} });
+    const cities = mappedData.get(key).cities;
+    (cities[row.miasto || "Inne miasta"] ??= new Set()).add(row.uczelnia);
+  }
+
+  // SVG jest osadzony przez <object>, więc zdarzenia podpinamy do jego dokumentu po załadowaniu
+  const attachMapEvents = () => {
+    const polandSvg = mapObject.contentDocument?.querySelector("svg");
+    if (!polandSvg) return;
+    polandSvg.classList.toggle("high-contrast", document.documentElement.classList.contains("high-contrast"));
+
+    polandSvg.querySelectorAll("path.region").forEach((region) => {
+      const regionId = region.getAttribute("data-region") || region.id;
+      const wojInfo = mappedData.get(normalizeRegionName(regionId));
+      const hideTooltip = () => { if (tooltip) tooltip.style.display = "none"; };
+
+      const showTooltip = (event) => {
+        if (!tooltip || !mapWrapper) return;
+        const title = wojInfo?.prettyName || capitalizeFirst(regionId);
+        const entries = wojInfo
+          ? Object.entries(wojInfo.cities).flatMap(([city, universities]) =>
+              [...universities].map((university) => html`<li><strong>${city}:</strong> ${university}</li>`))
+          : [];
+        setHTML(tooltip, html`<h4>Województwo ${title}</h4>${entries.length
+          ? html`<ul>${entries}</ul>`
+          : html`<p>Brak uczelni w danych dla tego województwa.</p>`}`);
+        tooltip.style.display = "block";
+
+        // Dymek przy kursorze, ale zawsze w granicach mapy
+        const rect = mapWrapper.getBoundingClientRect();
+        const x = event?.clientX ? event.clientX - rect.left + 12 : 8;
+        const y = event?.clientY ? event.clientY - rect.top + 12 : 8;
+        tooltip.style.left = `${Math.max(8, Math.min(x, rect.width - tooltip.offsetWidth - 8))}px`;
+        tooltip.style.top = `${Math.max(8, Math.min(y, rect.height - tooltip.offsetHeight - 8))}px`;
+      };
+
+      region.addEventListener("mouseenter", showTooltip);
+      region.addEventListener("mousemove", (event) => { if (tooltip?.style.display === "block") showTooltip(event); });
+      region.addEventListener("mouseleave", hideTooltip);
+      region.addEventListener("focus", showTooltip);
+      region.addEventListener("blur", hideTooltip);
+
+      // Wybór województwa myszą albo klawiaturą (Enter / spacja)
+      const selectRegion = () => renderRegionSidePanel(regionDetail, wojInfo?.prettyName || regionId, wojInfo);
+      region.addEventListener("click", selectRegion);
+      region.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectRegion(); }
+      });
+    });
+  };
+
+  if (mapObject.contentDocument?.querySelector("svg")) attachMapEvents();
+  else mapObject.addEventListener("load", attachMapEvents, { once: true });
 }
 
-/* ---------- Walidacja danych spoza skryptu (BIOD-05) ----------
+/* ---------- 8. Walidacja danych spoza skryptu (BIOD-05) ----------
  * Wszystko, co przychodzi z localStorage albo z API, jest traktowane jako niezaufane:
  * sprawdzany jest typ każdego pola, dozwolone wartości i maksymalna długość. Wpis, który
  * nie pasuje do schematu, jest w całości odrzucany (a nie „naprawiany”). Do kodu trafia
  * nowy, zamrożony obiekt zawierający wyłącznie znane pola. */
-const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v) &&
-  [Object.prototype, null].includes(Object.getPrototypeOf(v));
+
+// Zwykły obiekt {…} – nie tablica, nie null i bez podmienionego prototypu
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+}
 
 const OPINION_STATUSES = ["Student", "Absolwent"];
 const MAX_OPINIONS = 500;
@@ -458,11 +496,10 @@ const OPINION_SCHEMA = {
   degree: { max: 100 }, opinion: { min: 1, max: 1000 }, created_at: { max: 40 },
 };
 
-function isValidString(v, { min = 1, max }) {
-  return typeof v === "string" && v.trim().length >= min && v.length <= max;
-}
+const isValidString = (v, { min = 1, max }) => typeof v === "string" && v.trim().length >= min && v.length <= max;
 
-// Zwraca bezpieczną kopię opinii albo null, gdy wpis nie spełnia schematu
+// Zwraca bezpieczną kopię opinii albo null, gdy wpis nie spełnia schematu.
+// mine = opinia z „Moje opinie”: ma id (do usuwania), a nie ma pola author.
 function parseOpinion(o, { mine = false } = {}) {
   if (!isPlainObject(o)) return null;
   const fields = Object.keys(OPINION_SCHEMA).filter((k) => !(mine && k === "author"));
@@ -477,6 +514,7 @@ function parseOpinion(o, { mine = false } = {}) {
   return Object.freeze(clean);
 }
 
+// Odpowiedź { opinions: [...] } -> lista poprawnych opinii (maks. MAX_OPINIONS)
 function parseOpinionList(data, options) {
   const list = isPlainObject(data) && Array.isArray(data.opinions) ? data.opinions.slice(0, MAX_OPINIONS) : null;
   if (!list) throw new TypeError("Nieprawidłowa odpowiedź serwera");
@@ -494,7 +532,7 @@ function parseUser(u) {
   return Object.freeze(clean);
 }
 
-/* ---------- Opinie (backend /api/opinions) ---------- */
+/* ---------- 9. Opinie i ranking (ranking.html, backend /api/opinions) ---------- */
 
 // Ocena zawsze jako liczba całkowita 1–5, niezależnie od tego, co przyszło z sieci
 const safeRating = (value) => Math.min(5, Math.max(1, Math.trunc(Number(value)) || 1));
@@ -527,7 +565,7 @@ function opinionMarkup(o, { mine = false } = {}) {
 
 async function loadOpinions() {
   try {
-    const res = await fetch("/api/opinions", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    const res = await apiGet("/api/opinions");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.opinions = parseOpinionList(await res.json());
     state.opinionsStatus = "ok";
@@ -549,84 +587,82 @@ function initRanking() {
   renderRanking();
 }
 
+// Nagłówki zakładek rankingu i komunikaty, gdy lista jest pusta ([tytuł, opis])
+const RANK_TABS = {
+  majors: { eyebrow: "Top 5", title: "Kierunki według liczby absolwentów" },
+  unis: { eyebrow: "Top 5", title: "Uczelnie według liczby absolwentów" },
+  ratings: { eyebrow: "Społeczność", title: "Opinie użytkowników" },
+};
+const RANK_EMPTY = {
+  data: ["Brak danych do utworzenia rankingu", "Ranking zostanie obliczony automatycznie po dodaniu JSON-u."],
+  offline: ["Opinie są niedostępne", "Uruchom backend (python backend/app.py) i otwórz stronę pod adresem http://localhost:8000."],
+  loading: ["Wczytywanie opinii…", ""],
+  ok: ["Brak opinii", "Dodaj pierwszą opinię za pomocą formularza poniżej."],
+};
+
 function renderRanking() {
   const list = $("#rank-list");
   if (!list) return;
-  list.classList.toggle("rank-chart", state.rankTab !== "ratings");
-  const emptyTitle = $("#rank-empty-title"), emptyText = $("#rank-empty-text");
-  let markup = html``;
-
-  if (state.rankTab === "majors") {
-    if ($("#rank-eyebrow")) $("#rank-eyebrow").textContent = "Top 5";
-    if ($("#rank-title")) $("#rank-title").textContent = "Kierunki według liczby absolwentów";
+  const tab = RANK_TABS[state.rankTab] ? state.rankTab : "ratings";
+  let markup, empty;
+  if (tab === "majors") {
     markup = rankingMarkup(topMajors(5));
-    if (emptyTitle) emptyTitle.textContent = "Brak danych do utworzenia rankingu";
-    if (emptyText) emptyText.textContent = "Ranking zostanie obliczony automatycznie po dodaniu JSON-u.";
-  } else if (state.rankTab === "unis") {
-    if ($("#rank-eyebrow")) $("#rank-eyebrow").textContent = "Top 5";
-    if ($("#rank-title")) $("#rank-title").textContent = "Uczelnie według liczby absolwentów";
+    empty = RANK_EMPTY.data;
+  } else if (tab === "unis") {
     const top = [...state.universities].sort((a, b) => b.studenci - a.studenci).slice(0, 5)
       .map((u) => ({ name: u.nazwa, meta: [u.miasto, u.wojewodztwo].filter(Boolean).join(", "), value: u.studenci }));
     markup = rankingMarkup(top);
-    if (emptyTitle) emptyTitle.textContent = "Brak danych do utworzenia rankingu";
-    if (emptyText) emptyText.textContent = "Ranking zostanie obliczony automatycznie po dodaniu JSON-u.";
+    empty = RANK_EMPTY.data;
   } else {
-    if ($("#rank-eyebrow")) $("#rank-eyebrow").textContent = "Społeczność";
-    if ($("#rank-title")) $("#rank-title").textContent = "Opinie użytkowników";
     markup = html`${state.opinions.map((o) => opinionMarkup(o))}`;
-    if (state.opinionsStatus === "offline") {
-      if (emptyTitle) emptyTitle.textContent = "Opinie są niedostępne";
-      if (emptyText) emptyText.textContent = "Uruchom backend (python backend/app.py) i otwórz stronę pod adresem http://localhost:8000.";
-    } else if (state.opinionsStatus === "loading") {
-      if (emptyTitle) emptyTitle.textContent = "Wczytywanie opinii…";
-      if (emptyText) emptyText.textContent = "";
-    } else {
-      if (emptyTitle) emptyTitle.textContent = "Brak opinii";
-      if (emptyText) emptyText.textContent = "Dodaj pierwszą opinię za pomocą formularza poniżej.";
-    }
+    empty = RANK_EMPTY[state.opinionsStatus];
   }
 
+  list.classList.toggle("rank-chart", tab !== "ratings");
+  setText("#rank-eyebrow", RANK_TABS[tab].eyebrow);
+  setText("#rank-title", RANK_TABS[tab].title);
+  setText("#rank-empty-title", empty[0]);
+  setText("#rank-empty-text", empty[1]);
   setHTML(list, markup);
   applyBarHeights(list);
-  if ($("#rank-empty")) $("#rank-empty").hidden = !markup.isEmpty;
+  setHidden("#rank-empty", !markup.isEmpty);
 }
+
+/* ---------- 10. Formularz opinii (tylko dla zalogowanych) ---------- */
 
 function initRatingForm() {
   const form = $("#rating-form");
   if (!form) return;
-  const city = $("#r-city"), uni = $("#r-uni"), major = $("#r-major");
-  const degree = $("#r-deg");
+  const city = $("#r-city"), uni = $("#r-uni"), major = $("#r-major"), degree = $("#r-deg");
   const opinion = $("#r-opinion"), counter = $("#r-counter");
-  form.addEventListener("input", (event) => {
-    if (event.target.id) setError(event.target.id, "");
-  });
+
+  // Poprawienie pola czyści jego komunikat błędu
+  form.addEventListener("input", (event) => { if (event.target.id) setError(event.target.id, ""); });
   form.addEventListener("change", (event) => {
     const key = event.target.name === "status" ? "status" : event.target.id;
     if (key) setError(key, "");
   });
-  const normaliseValue = (value) => value.trim().toLocaleLowerCase("pl-PL");
-  const cityMatches = (record) => normaliseValue(record.miasto) === normaliseValue(city.value);
 
+  // Listy zależne: miasto -> uczelnie -> kierunki -> stopnie (tylko istniejące w danych GUS)
+  const sameCity = (record) => lowerPl(record.miasto) === lowerPl(city.value.trim());
   fillDatalist($("#r-city-options"), unique(state.records.map((r) => r.miasto)));
   const refreshUnis = () => {
-    const src = city.value ? state.records.filter(cityMatches) : state.records;
+    const src = city.value ? state.records.filter(sameCity) : state.records;
     fillSelect(uni, unique(src.map((r) => r.uczelnia)), "Wybierz uczelnię");
   };
   const refreshDegrees = () => {
-    const src = state.records.filter((r) => (!city.value || cityMatches(r)) && r.uczelnia === uni.value && r.kierunek === major.value);
-    fillSelect(degree, unique(src.map((r) => r.stopien).filter((value) => value !== "Brak danych")), "Wybierz stopień");
+    const src = state.records.filter((r) => (!city.value || sameCity(r)) && r.uczelnia === uni.value && r.kierunek === major.value);
+    fillSelect(degree, unique(src.map((r) => r.stopien).filter((v) => v !== "Brak danych")), "Wybierz stopień");
     degree.disabled = !major.value || src.length === 0;
   };
   const refreshMajors = () => {
+    major.disabled = !uni.value;
     if (!uni.value) {
       major.replaceChildren(new Option("Najpierw wybierz uczelnię", ""));
-      major.disabled = true;
-      refreshDegrees();
-      return;
+    } else {
+      const src = state.records.filter((r) => (!city.value || sameCity(r)) && r.uczelnia === uni.value);
+      fillSelect(major, unique(src.map((r) => r.kierunek)), "Wybierz kierunek");
     }
-    major.disabled = false;
-    const src = state.records.filter((r) => (!city.value || cityMatches(r)) && r.uczelnia === uni.value);
-    fillSelect(major, unique(src.map((r) => r.kierunek)), "Wybierz kierunek");
     refreshDegrees();
   };
   refreshUnis();
@@ -634,46 +670,53 @@ function initRatingForm() {
   uni.addEventListener("change", refreshMajors);
   major.addEventListener("change", refreshDegrees);
 
+  // Gwiazdki: podgląd po najechaniu, wybór kliknięciem
   const stars = $$("#stars button");
-  const paintStars = (n) => stars.forEach((s) => {
-    const on = Number(s.dataset.v) <= n;
-    s.classList.toggle("on", on);
-    s.setAttribute("aria-checked", String(Number(s.dataset.v) === state.rating));
-  });
-  const starsValue = $("#stars-value");
-  const updateStarsValue = (n) => {
-    if (starsValue) starsValue.textContent = n ? `${n} ${n === 1 ? "gwiazdka" : "gwiazdki"} z 5` : "Nie wybrano oceny";
+  const showStars = (n) => {
+    stars.forEach((s) => {
+      s.classList.toggle("on", Number(s.dataset.v) <= n);
+      s.setAttribute("aria-checked", String(Number(s.dataset.v) === state.rating));
+    });
+    setText("#stars-value", n ? `${n} ${n === 1 ? "gwiazdka" : "gwiazdki"} z 5` : "Nie wybrano oceny");
   };
   stars.forEach((s) => {
-    s.addEventListener("click", () => { state.rating = Number(s.dataset.v); paintStars(state.rating); updateStarsValue(state.rating); setError("stars", ""); });
-    s.addEventListener("mouseenter", () => { paintStars(Number(s.dataset.v)); updateStarsValue(Number(s.dataset.v)); });
+    s.addEventListener("click", () => { state.rating = Number(s.dataset.v); showStars(state.rating); setError("stars", ""); });
+    s.addEventListener("mouseenter", () => showStars(Number(s.dataset.v)));
   });
-  if ($("#stars")) $("#stars").addEventListener("mouseleave", () => { paintStars(state.rating); updateStarsValue(state.rating); });
+  $("#stars")?.addEventListener("mouseleave", () => showStars(state.rating));
 
-  if (opinion && counter) {
-    opinion.addEventListener("input", () => { counter.textContent = `${opinion.value.length}/500`; });
-  }
+  if (opinion && counter) opinion.addEventListener("input", () => { counter.textContent = `${opinion.value.length}/500`; });
 
   // Pola odpowiedzi serwera -> identyfikatory pól formularza
   const SERVER_FIELDS = { city: "r-city", uni: "r-uni", major: "r-major", degree: "r-deg", rating: "stars", status: "status", opinion: "r-opinion", terms: "r-terms" };
   const submitBtn = form.querySelector('button[type="submit"]');
 
+  // Ustawia komunikaty błędów i przenosi fokus na pierwsze błędne pole; false = brak błędów
+  const showErrors = (errs) => {
+    Object.entries(errs).forEach(([k, msg]) => setError(k, msg));
+    const first = Object.keys(errs).find((k) => errs[k]);
+    if (!first) return false;
+    const el = first === "status" ? form.querySelector('input[name="status"]') : first === "stars" ? $("#stars button") : document.getElementById(first);
+    el?.focus();
+    return true;
+  };
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if ($("#r-success")) $("#r-success").hidden = true;
+    setHidden("#r-success", true);
     showMessage("r-message", "");
     const data = {
       city: city.value,
       uni: uni.value,
       major: major.value,
-      degree: $("#r-deg")?.value || "",
+      degree: degree.value,
       rating: state.rating,
-      status: (form.querySelector('input[name="status"]:checked') || {}).value || "",
+      status: form.querySelector('input[name="status"]:checked')?.value || "",
       opinion: opinion ? opinion.value.trim() : "",
       terms: Boolean($("#r-terms")?.checked),
     };
 
-    const cityRecords = state.records.filter((r) => normaliseValue(r.miasto) === normaliseValue(data.city));
+    const cityRecords = state.records.filter((r) => lowerPl(r.miasto) === lowerPl(data.city.trim()));
     const universityRecords = cityRecords.filter((r) => r.uczelnia === data.uni);
     const majorRecords = universityRecords.filter((r) => r.kierunek === data.major);
 
@@ -688,20 +731,9 @@ function initRatingForm() {
       "r-opinion": data.opinion.length < 20 ? "Opinia musi mieć minimum 20 znaków." : "",
       "r-terms": !data.terms ? "Musisz zaakceptować zasady publikowania opinii." : "",
     };
-    const focusFirstError = (errs) => {
-      const firstInvalid = Object.keys(errs).find((k) => errs[k]);
-      if (!firstInvalid) return false;
-      const el = firstInvalid === "status"
-        ? form.querySelector('input[name="status"]')
-        : firstInvalid === "stars"
-          ? $("#stars button")
-          : document.getElementById(firstInvalid);
-      if (el) el.focus();
-      return true;
-    };
-    Object.entries(errors).forEach(([k, msg]) => setError(k, msg));
-    if (focusFirstError(errors)) return;
+    if (showErrors(errors)) return;
 
+    // Wysyłka jako JSON – backend przyjmuje tylko application/json z naszej domeny (ochrona CSRF)
     if (submitBtn) submitBtn.disabled = true;
     let res, body = {};
     try {
@@ -726,12 +758,11 @@ function initRatingForm() {
       renderRatingGate();
       return;
     }
-    if (res.status === 400 && body.errors) {
+    if (res.status === 400 && isPlainObject(body.errors)) {
       const serverErrors = {};
       Object.entries(body.errors).forEach(([field, msg]) => { serverErrors[SERVER_FIELDS[field] || field] = String(msg); });
-      Object.entries(serverErrors).forEach(([k, msg]) => setError(k, msg));
+      showErrors(serverErrors);
       showMessage("r-message", body.error || "Popraw błędy w formularzu.");
-      focusFirstError(serverErrors);
       return;
     }
     if (!res.ok) {
@@ -741,12 +772,11 @@ function initRatingForm() {
 
     form.reset();
     state.rating = 0;
-    paintStars(0);
-    updateStarsValue(0);
+    showStars(0);
     if (counter) counter.textContent = "0/500";
     refreshUnis();
     refreshMajors();
-    if ($("#r-success")) $("#r-success").hidden = false;
+    setHidden("#r-success", false);
     loadOpinions();
   });
 }
@@ -757,11 +787,12 @@ function renderRatingGate() {
   if (!form) return;
   const s = authState.status;
   form.hidden = s !== "in";
-  if ($("#rating-gate")) $("#rating-gate").hidden = s !== "out";
-  if ($("#rating-offline")) $("#rating-offline").hidden = s !== "offline";
-  if (s === "in" && $("#rating-author-name")) $("#rating-author-name").textContent = authState.user?.username || "";
+  setHidden("#rating-gate", s !== "out");
+  setHidden("#rating-offline", s !== "offline");
+  if (s === "in") setText("#rating-author-name", authState.user?.username || "");
 }
 
+// Komunikat błędu pod polem + oznaczenie pola dla czytników ekranu (aria-invalid)
 function setError(key, msg) {
   const out = document.querySelector(`[data-error-for="${key}"]`);
   if (out) out.textContent = msg;
@@ -774,8 +805,11 @@ function setError(key, msg) {
   if (group) group.setAttribute("aria-invalid", String(Boolean(msg)));
 }
 
+/* ---------- 11. Nawigacja ---------- */
+
 const ROUTES = ["start", "mapa", "kierunki", "ranking", "o-projekcie"];
 
+// Zaznacza aktywną pozycję menu (podstrona z data-page albo #kotwica)
 function route() {
   const hash = location.hash.replace("#", "");
   const current = ROUTES.includes(hash) ? hash : ($(".page")?.dataset.page || "start");
@@ -790,37 +824,36 @@ function route() {
   if (!hash || ROUTES.includes(hash)) window.scrollTo({ top: 0, behavior: "instant" });
 }
 
+// Menu mobilne (przycisk „hamburger”)
 function closeNav() {
-  const nav = $("#main-nav");
-  if (nav) nav.classList.remove("open");
-  const toggle = $(".nav-toggle");
-  if (toggle) toggle.setAttribute("aria-expanded", "false");
+  $("#main-nav")?.classList.remove("open");
+  $(".nav-toggle")?.setAttribute("aria-expanded", "false");
 }
 
 function initNav() {
   const toggle = $(".nav-toggle");
-  if (toggle) {
-    toggle.addEventListener("click", () => {
-      const open = $("#main-nav").classList.toggle("open");
-      toggle.setAttribute("aria-expanded", String(open));
-    });
-  }
+  toggle?.addEventListener("click", () => {
+    toggle.setAttribute("aria-expanded", String($("#main-nav").classList.toggle("open")));
+  });
   window.addEventListener("hashchange", route);
   route();
 }
 
+/* ---------- 12. Ułatwienia dostępu: rozmiar tekstu i wysoki kontrast ---------- */
+
 const A11Y_KEY = "kns_a11y_v1";
 const TEXT_SIZES = ["small", "normal", "large"];
+const DEFAULT_A11Y = { size: "normal", contrast: false };
 
 function readA11yPrefs() {
   try {
     // BIOD-05: zapis w localStorage może być dowolny (ręcznie zmieniony, uszkodzony, za duży)
     const raw = localStorage.getItem(A11Y_KEY);
     const saved = raw && raw.length <= 200 ? JSON.parse(raw) : null;
-    if (!isPlainObject(saved)) return { size: "normal", contrast: false };
+    if (!isPlainObject(saved)) return { ...DEFAULT_A11Y };
     return { size: TEXT_SIZES.includes(saved.size) ? saved.size : "normal", contrast: saved.contrast === true };
   } catch {
-    return { size: "normal", contrast: false };
+    return { ...DEFAULT_A11Y };
   }
 }
 
@@ -829,14 +862,13 @@ function applyA11yPrefs(prefs) {
   if (prefs.size === "normal") root.removeAttribute("data-text-size");
   else root.setAttribute("data-text-size", prefs.size);
   root.classList.toggle("high-contrast", prefs.contrast);
-  if (document.body) document.body.classList.toggle("high-contrast", prefs.contrast);
-  const mapSvg = document.querySelector("#poland-map")?.contentDocument?.querySelector("svg");
-  if (mapSvg) mapSvg.classList.toggle("high-contrast", prefs.contrast);
+  document.body?.classList.toggle("high-contrast", prefs.contrast);
+  // Mapa SVG to osobny dokument – kontrast trzeba przełączyć także w nim
+  $("#poland-map")?.contentDocument?.querySelector("svg")?.classList.toggle("high-contrast", prefs.contrast);
 
   $$(".text-size button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.size === prefs.size)));
-  const contrastToggle = $("#contrast-toggle");
-  if (contrastToggle) contrastToggle.setAttribute("aria-pressed", String(prefs.contrast));
-  const theme = document.querySelector('meta[name="theme-color"]');
+  $("#contrast-toggle")?.setAttribute("aria-pressed", String(prefs.contrast));
+  const theme = $('meta[name="theme-color"]');
   if (theme) theme.content = prefs.contrast ? "#242424" : "#2563eb";
 
   try { localStorage.setItem(A11Y_KEY, JSON.stringify(prefs)); } catch {}
@@ -845,168 +877,37 @@ function applyA11yPrefs(prefs) {
 function initA11y() {
   const prefs = readA11yPrefs();
   applyA11yPrefs(prefs);
-
-  $$(".text-size button").forEach((b) =>
-    b.addEventListener("click", () => {
-      prefs.size = b.dataset.size;
-      applyA11yPrefs(prefs);
-    })
-  );
-  const contrastToggle = $("#contrast-toggle");
-  if (contrastToggle) {
-    contrastToggle.addEventListener("click", () => {
-      prefs.contrast = !prefs.contrast;
-      applyA11yPrefs(prefs);
-    });
-  }
+  $$(".text-size button").forEach((b) => b.addEventListener("click", () => { prefs.size = b.dataset.size; applyA11yPrefs(prefs); }));
+  $("#contrast-toggle")?.addEventListener("click", () => { prefs.contrast = !prefs.contrast; applyA11yPrefs(prefs); });
 }
 
-function normalizeRegionName(name) {
-  if (!name) return '';
-  return String(name).trim().toLocaleLowerCase('pl-PL')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/ł/g, 'l')
-    .replace(/^wojewodztwo\s+/, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-}
-
-function capitalizeFirst(string) {
-  if (!string) return '';
-  return string.charAt(0).toUpperCase() + string.slice(1);
-}
-
-function renderRegionSidePanel(container, regionName, wojInfo) {
-  if (!container) return;
-
-  // Nazwa województwa pochodzi z dane_studenci.json albo z atrybutu w mapa_polska.svg,
-  // więc jest kodowana tak samo jak każda inna wartość (BIOD-04)
-  if (!wojInfo || Object.keys(wojInfo.cities).length === 0) {
-    setHTML(container, html`
-      <div class="empty">
-        <span class="empty-icon"><svg class="icon"><use href="#i-file"/></svg></span>
-        <p class="empty-title">Województwo ${capitalizeFirst(regionName)}</p>
-        <p class="empty-text">Brak danych o szkołach wyższych w wybranym regionie.</p>
-      </div>`);
-    return;
-  }
-
-  setHTML(container, html`
-    <div class="region-detail-content">
-      <p class="eyebrow">Szczegóły regionu</p>
-      <h2 class="card-title region-panel-title">Województwo ${wojInfo.prettyName}</h2>
-      ${Object.entries(wojInfo.cities).map(([cityName, uniSet]) => html`
-        <div class="city-group">
-          <h3 class="city-name">${cityName}</h3>
-          <ul class="city-unis">
-            ${[...uniSet].map((uni) => html`<li>${uni}</li>`)}
-          </ul>
-        </div>`)}
-    </div>`);
-}
-
-function initMapModule() {
-  const mapObject = document.getElementById('poland-map');
-  const mapWrapper = document.getElementById('map-wrapper');
-  const tooltip = document.getElementById('map-tooltip');
-  const regionDetail = document.getElementById('region-detail');
-  if (!mapObject) return;
-
-  const mappedData = new Map();
-  state.records.forEach((row) => {
-    const rawWoj = row.wojewodztwo.trim();
-    const uni = row.uczelnia.trim();
-    if (!rawWoj || !uni) return;
-
-    const key = normalizeRegionName(rawWoj);
-    if (!mappedData.has(key)) mappedData.set(key, { prettyName: capitalizeFirst(rawWoj), cities: {} });
-    const cities = mappedData.get(key).cities;
-    const city = row.miasto.trim() || 'Inne miasta';
-    if (!cities[city]) cities[city] = new Set();
-    cities[city].add(uni);
-  });
-
-  const attachMapEvents = () => {
-    const polandSvg = mapObject.contentDocument?.querySelector('svg');
-    if (!polandSvg) return;
-    polandSvg.classList.toggle('high-contrast', document.documentElement.classList.contains('high-contrast'));
-
-    polandSvg.querySelectorAll('path.region').forEach((region) => {
-      const regionId = region.getAttribute('data-region') || region.id;
-      const normalizedId = normalizeRegionName(regionId);
-      const wojInfo = mappedData.get(normalizedId);
-
-      const showTooltip = (event) => {
-        if (!tooltip || !mapWrapper) return;
-        const title = wojInfo?.prettyName || capitalizeFirst(regionId);
-        const entries = wojInfo
-          ? Object.entries(wojInfo.cities).flatMap(([city, universities]) =>
-              [...universities].map((university) => html`<li><strong>${city}:</strong> ${university}</li>`)
-            )
-          : [];
-        setHTML(tooltip, html`<h4>Województwo ${title}</h4>${entries.length
-          ? html`<ul>${entries}</ul>`
-          : html`<p>Brak uczelni w danych dla tego województwa.</p>`}`);
-        tooltip.style.display = 'block';
-
-        const rect = mapWrapper.getBoundingClientRect();
-        const x = event?.clientX ? event.clientX - rect.left + 12 : 8;
-        const y = event?.clientY ? event.clientY - rect.top + 12 : 8;
-        tooltip.style.left = `${Math.max(8, Math.min(x, rect.width - tooltip.offsetWidth - 8))}px`;
-        tooltip.style.top = `${Math.max(8, Math.min(y, rect.height - tooltip.offsetHeight - 8))}px`;
-      };
-
-      region.addEventListener('mouseenter', showTooltip);
-      region.addEventListener('mousemove', (event) => {
-        if (tooltip?.style.display === 'block') showTooltip(event);
-      });
-      region.addEventListener('mouseleave', () => {
-        if (tooltip) tooltip.style.display = 'none';
-      });
-      region.addEventListener('focus', showTooltip);
-      region.addEventListener('blur', () => {
-        if (tooltip) tooltip.style.display = 'none';
-      });
-
-      const selectRegion = () => renderRegionSidePanel(regionDetail, wojInfo?.prettyName || regionId, wojInfo);
-      region.addEventListener('click', selectRegion);
-      region.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          selectRegion();
-        }
-      });
-    });
-  };
-
-  if (mapObject.contentDocument?.querySelector('svg')) attachMapEvents();
-  else mapObject.addEventListener('load', attachMapEvents, { once: true });
-}
-
-/* ---------- Logowanie (Keycloak przez backend – wzorzec BFF) ----------
+/* ---------- 13. Logowanie (Keycloak przez backend – wzorzec BFF) ----------
  * Logowanie i rejestracja odbywają się w Keycloaku (OpenID Connect, Authorization Code + PKCE).
  * Przeglądarka nie widzi haseł ani tokenów – backend trzyma sesję i ustawia ciasteczko HttpOnly.
+ * Hasła hashuje Keycloak (Argon2id), więc w tym skrypcie nie ma żadnego kodu haseł.
  * Ten skrypt pyta tylko /api/me, kto jest zalogowany.
  */
-// Dawne dane z localStorage: konta z hasłami jawnym tekstem i niepodpisane, lokalne oceny
+
+// Dawne dane z localStorage: konta z hasłami jawnym tekstem i niepodpisane, lokalne oceny (BIOD-01)
 const LEGACY_STORAGE_KEYS = ["kns_users_v1", "kns_session_v1", "kns_ratings_v1"];
+// Komunikaty strony logowania (?wylogowano=1 itp.) – stała lista, parametr nie jest wyświetlany
 const AUTH_NOTICES = {
   wylogowano: { text: "Wylogowano.", success: true },
   "konto-usuniete": { text: "Konto zostało usunięte razem ze wszystkimi Twoimi opiniami.", success: true },
   blad: { text: "Logowanie nie powiodło się. Spróbuj ponownie.", success: false },
 };
-// Komunikaty strony konta po powrocie z formularza Keycloak (?akcja=...) – stała lista, parametr nie jest wyświetlany
+// Komunikaty strony konta po powrocie z formularza Keycloak (?akcja=...)
 const ACCOUNT_NOTICES = {
   "haslo-ok": { text: "Hasło zostało zmienione.", success: true },
   "dane-ok": { text: "Dane konta zostały zaktualizowane.", success: true },
   anulowano: { text: "Anulowano – nic nie zostało zmienione.", success: true },
   blad: { text: "Nie udało się wykonać operacji. Spróbuj ponownie.", success: false },
 };
-let authState = { status: "unknown", user: null };
+let authState = { status: "unknown", user: null }; // unknown | in | out | offline
 
 async function fetchAuthState() {
   try {
-    const res = await fetch("/api/me", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    const res = await apiGet("/api/me");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!isPlainObject(data)) throw new TypeError("Nieprawidłowa odpowiedź serwera");
@@ -1020,10 +921,12 @@ async function fetchAuthState() {
   }
 }
 
+const fullNameOf = (user) => [user.firstName, user.lastName].filter(Boolean).join(" ");
+
 // "Imię Nazwisko (nazwa)" albo to, co jest dostępne
 function userLabel(user) {
   if (!user) return "";
-  const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ");
+  const fullName = fullNameOf(user);
   if (fullName && user.username) return `${fullName} (${user.username})`;
   return fullName || user.username || user.email || "";
 }
@@ -1031,27 +934,28 @@ function userLabel(user) {
 // Przycisk w nagłówku: „Zaloguj się” albo „Moje konto”
 function updateAuthHeader() {
   const loggedIn = authState.status === "in";
-  const onAccountPage = Boolean($("#page-konto")), onLoginPage = Boolean($("#page-logowanie"));
+  const current = loggedIn ? Boolean($("#page-konto")) : Boolean($("#page-logowanie"));
   $$("[data-auth-link]").forEach((link) => {
     const label = $(".auth-link-label", link);
     if (label) label.textContent = loggedIn ? "Moje konto" : "Zaloguj się";
     link.href = loggedIn ? "moje-konto.html" : "logowanie.html";
     link.title = loggedIn ? `Zalogowano jako ${userLabel(authState.user)}` : "Zaloguj się";
-    if ((loggedIn && onAccountPage) || (!loggedIn && onLoginPage)) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (current) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
 }
 
+// Strona logowania: przyciski dla gościa; zalogowany trafia od razu na „Moje konto”
 function renderAuthPage() {
   if (!$("#page-logowanie")) return;
   const s = authState.status;
-  if ($("#auth-loading")) $("#auth-loading").hidden = true;
-  if ($("#auth-guest")) $("#auth-guest").hidden = s !== "out";
-  if ($("#auth-logged")) $("#auth-logged").hidden = s !== "in";
-  if ($("#auth-offline")) $("#auth-offline").hidden = s !== "offline";
+  setHidden("#auth-loading", true);
+  setHidden("#auth-guest", s !== "out");
+  setHidden("#auth-logged", s !== "in");
+  setHidden("#auth-offline", s !== "offline");
   if (s === "in") location.replace("moje-konto.html");
 }
 
+// Komunikat w elemencie strony (zawsze przez textContent, nigdy jako HTML)
 function showMessage(id, text, success = false) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -1070,7 +974,7 @@ function showNoticeFromUrl(messageId, notices, param = null) {
   history.replaceState(null, "", location.pathname);
 }
 
-/* ---------- Strona „Moje konto” ---------- */
+/* ---------- 14. Strona „Moje konto” ---------- */
 
 function initials(user) {
   const a = (user.firstName || user.username || "?").trim().charAt(0);
@@ -1078,18 +982,19 @@ function initials(user) {
   return (a + b).toLocaleUpperCase("pl-PL");
 }
 
+// Imię i nazwisko są opcjonalne (BIOD-10) – wtedy pokazujemy nazwę użytkownika i „—”
 function renderAccountProfile() {
   const u = authState.user || {};
-  const fullName = [u.firstName, u.lastName].filter(Boolean).join(" ");
-  $("#account-avatar").textContent = initials(u);
-  $("#account-name").textContent = fullName || u.username || "";
-  $("#account-username").textContent = u.username ? `@${u.username}` : "";
-  $("#account-first").textContent = u.firstName || "—";
-  $("#account-last").textContent = u.lastName || "—";
-  $("#account-login").textContent = u.username || "—";
-  $("#account-email").textContent = u.email || "—";
+  setText("#account-avatar", initials(u));
+  setText("#account-name", fullNameOf(u) || u.username || "");
+  setText("#account-username", u.username ? `@${u.username}` : "");
+  setText("#account-first", u.firstName || "—");
+  setText("#account-last", u.lastName || "—");
+  setText("#account-login", u.username || "—");
+  setText("#account-email", u.email || "—");
 }
 
+// Odmiana: 1 opinia, 2–4 opinie, 5+ opinii (12–14 opinii)
 function opinionCountLabel(n) {
   if (n === 1) return "1 opinia";
   const last = n % 10, lastTwo = n % 100;
@@ -1099,10 +1004,10 @@ function opinionCountLabel(n) {
 async function loadMyOpinions() {
   const list = $("#my-opinions");
   if (!list) return;
-  let opinions = [];
+  let opinions;
   try {
-    const res = await fetch("/api/my/opinions", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
-    if (res.status === 401) { location.reload(); return; }
+    const res = await apiGet("/api/my/opinions");
+    if (res.status === 401) { location.reload(); return; } // sesja wygasła
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     opinions = parseOpinionList(await res.json(), { mine: true });
   } catch {
@@ -1110,10 +1015,11 @@ async function loadMyOpinions() {
     return;
   }
   setHTML(list, html`${opinions.map((o) => opinionMarkup(o, { mine: true }))}`);
-  $("#my-opinions-empty").hidden = opinions.length > 0;
-  $("#my-opinions-count").textContent = opinions.length ? opinionCountLabel(opinions.length) : "";
+  setHidden("#my-opinions-empty", opinions.length > 0);
+  setText("#my-opinions-count", opinions.length ? opinionCountLabel(opinions.length) : "");
 }
 
+// Usunięcie własnej opinii – backend i tak sprawdza, czy opinia należy do zalogowanego
 async function deleteMyOpinion(button) {
   const id = Number(button.dataset.deleteOpinion);
   if (!Number.isInteger(id) || !window.confirm("Czy na pewno usunąć tę opinię? Tej operacji nie można cofnąć.")) return;
@@ -1134,19 +1040,21 @@ async function deleteMyOpinion(button) {
 function renderAccountPage() {
   if (!$("#page-konto")) return;
   const s = authState.status;
-  $("#account-loading").hidden = true;
-  $("#account-guest").hidden = s !== "out";
-  $("#account-offline").hidden = s !== "offline";
-  $("#account-view").hidden = s !== "in";
+  setHidden("#account-loading", true);
+  setHidden("#account-guest", s !== "out");
+  setHidden("#account-offline", s !== "offline");
+  setHidden("#account-view", s !== "in");
   if (s !== "in") return;
   renderAccountProfile();
   loadMyOpinions();
 }
 
 async function initAuth() {
+  // Usuń dane po dawnym logowaniu w przeglądarce (hasła jawnym tekstem – BIOD-01)
   LEGACY_STORAGE_KEYS.forEach((key) => { try { localStorage.removeItem(key); } catch {} });
   showNoticeFromUrl("auth-message", AUTH_NOTICES);
   showNoticeFromUrl("account-message", ACCOUNT_NOTICES, "akcja");
+  // Usunięcie konta: formularz POST do /auth/delete-account, Keycloak prosi jeszcze o hasło (BIOD-06)
   $("#delete-account-form")?.addEventListener("submit", (e) => {
     if (!window.confirm("Czy na pewno chcesz usunąć konto? Usuniemy też wszystkie Twoje opinie. Tej operacji nie można cofnąć.")) e.preventDefault();
   });
@@ -1162,7 +1070,9 @@ async function initAuth() {
   renderRatingGate();
 }
 
-// Inicjalizacja DALEJ po pobraniu danych
+/* ---------- 15. Uruchomienie ---------- */
+
+// Ustawienia dostępności od razu (przed DOMContentLoaded), żeby strona nie „mrugała”
 initA11y();
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -1173,7 +1083,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   renderStats();
   initUniversities();
   initMajors();
-  initMap();
   initRanking();
   if ($("#rank-list")) loadOpinions();
   initRatingForm();
