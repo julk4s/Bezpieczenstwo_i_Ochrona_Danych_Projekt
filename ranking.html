@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#2563eb" />
   <title>Rankingi – Kierunek na Studia</title>
   <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
@@ -123,7 +123,7 @@
             <div class="form-grid">
               <div class="field">
                 <label for="r-city">Miasto *</label>
-                <input id="r-city" name="city" type="text" list="r-city-options" placeholder="Wpisz lub wybierz miasto" required />
+                <input id="r-city" name="city" type="text" list="r-city-options" placeholder="Wpisz lub wybierz miasto" maxlength="100" required />
                 <datalist id="r-city-options"></datalist>
                 <p class="error" data-error-for="r-city"></p>
               </div>
@@ -232,6 +232,6 @@
     </div>
   </template>
 
-  <script src="scrypt.js?v=9" defer></script>
+  <script src="scrypt.js?v=10" defer></script>
 </body>
 </html>

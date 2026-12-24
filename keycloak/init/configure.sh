@@ -54,3 +54,9 @@ CLIENT_UUID=$($K get clients -r "$APP_REALM" -q clientId=kns-web --fields id --f
 $K update "clients/$CLIENT_UUID" -r "$APP_REALM" -s serviceAccountsEnabled=true
 $K add-roles -r "$APP_REALM" --uusername service-account-kns-web --cclientid realm-management --rolename view-users
 echo "Klient kns-web: konto serwisowe z rolą view-users (tylko odczyt)."
+
+# BIOD-10 (RODO, minimalizacja danych): imię i nazwisko są opcjonalne – aplikacja podpisuje
+# opinie nazwą użytkownika i nie potrzebuje tych danych. Wymagane są tylko login i e-mail
+# (e-mail jest potrzebny do resetu hasła). Profil użytkownika: keycloak/init/user-profile.json.
+$K update users/profile -r "$APP_REALM" -f /opt/kns-init/user-profile.json
+echo "Realm $APP_REALM: imię i nazwisko opcjonalne."

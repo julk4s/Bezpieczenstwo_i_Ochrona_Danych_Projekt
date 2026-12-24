@@ -67,7 +67,7 @@ function aggregateUniversities(records) {
 
 async function loadData() {
   try {
-    const res = await fetch(DATA_URL, { cache: "no-store" });
+    const res = await fetch(DATA_URL, { cache: "no-cache" }); // BIOD-11: rewalidacja ETag (304) zamiast pobierania 4 MB za każdym razem
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
 

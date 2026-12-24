@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#2563eb" />
   <title>Polityka prywatności – Kierunek na Studia</title>
   <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
@@ -79,8 +79,8 @@
           <section id="dane">
             <h2>2. Jakie dane przetwarzamy</h2>
             <ul>
-              <li><strong>Konto:</strong> imię, nazwisko, nazwa użytkownika, adres e-mail i hasło. Hasło jest przechowywane wyłącznie jako skrót kryptograficzny (Argon2), nikt nie zna jego treści. Konta prowadzi serwer tożsamości Keycloak działający na serwerze administratora.</li>
-              <li><strong>Opinie:</strong> uczelnia, kierunek, stopień, miasto, ocena, status (student lub absolwent), treść opinii, data dodania i powiązanie z kontem. Publicznie widoczna jest tylko <strong>nazwa użytkownika</strong> autora, nigdy imię, nazwisko ani e-mail.</li>
+              <li><strong>Konto:</strong> nazwa użytkownika, adres e-mail i hasło, a jeśli je podasz, także imię i nazwisko (są opcjonalne i wyświetlamy je tylko Tobie, na stronie Moje konto). E-mail jest potrzebny do resetu hasła. Hasło jest przechowywane wyłącznie jako skrót kryptograficzny (Argon2), nikt nie zna jego treści. Konta prowadzi serwer tożsamości Keycloak działający na serwerze administratora.</li>
+              <li><strong>Opinie:</strong> uczelnia, kierunek, stopień, miasto, ocena, status (student lub absolwent), treść opinii, data dodania i powiązanie z kontem. Publicznie widoczna jest tylko <strong>nazwa użytkownika</strong> autora i data dodania (bez godziny), nigdy imię, nazwisko ani e-mail.</li>
               <li><strong>Dane techniczne i bezpieczeństwa:</strong> adres IP, data i godzina oraz adres odwiedzanej strony (logi serwera), licznik nieudanych prób logowania na koncie.</li>
               <li><strong>Ciasteczka i pamięć przeglądarki:</strong> ciasteczko sesji <code>kns_session</code> (losowy identyfikator, niezbędny do utrzymania logowania), ciasteczka sesji logowania Keycloak oraz zapis <code>kns_a11y_v1</code> w pamięci przeglądarki (wybrany rozmiar tekstu i tryb kontrastowy). Ten ostatni nie opuszcza Twojego urządzenia. Nie używamy ciasteczek reklamowych ani analitycznych.</li>
             </ul>
@@ -188,6 +188,6 @@
     </div>
   </footer>
 
-  <script src="scrypt.js?v=9" defer></script>
+  <script src="scrypt.js?v=10" defer></script>
 </body>
 </html>

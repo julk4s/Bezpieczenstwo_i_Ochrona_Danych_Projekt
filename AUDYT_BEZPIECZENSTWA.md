@@ -31,8 +31,8 @@ Większość renderowania danych jest zrobiona poprawnie: używana jest funkcja 
 | [BIOD-07](#biod-07--brak-content-security-policy-i-nagłówków-bezpieczeństwa) | Brak Content Security Policy i nagłówków bezpieczeństwa | 🟡 Niski · ✅ **Usunięta** (24.12.2026) |
 | [BIOD-08](#biod-08--zewnętrzne-zasoby-google-fonts--transfer-adresu-ip-do-podmiotu-trzeciego) | Google Fonts: przekazywanie adresu IP podmiotowi trzeciemu | 🟡 Niski · ✅ **Usunięta** (24.12.2026) |
 | [BIOD-09](#biod-09--enumeracja-kont-podczas-rejestracji) | Enumeracja kont podczas rejestracji | 🟡 Niski · 🟢 **Ograniczona**, ryzyko szczątkowe zaakceptowane (24.12.2026) |
-| [BIOD-10](#biod-10--nadmiarowe-zbieranie-danych-w-formularzu-ocen) | Nadmiarowe zbieranie danych w formularzu ocen | 🟡 Niski |
-| [BIOD-11](#biod-11--drobne-uwagi-informacyjne) | Drobne uwagi informacyjne | ⚪ Informacyjny |
+| [BIOD-10](#biod-10--nadmiarowe-zbieranie-danych-w-formularzu-ocen) | Nadmiarowe zbieranie danych w formularzu ocen | 🟡 Niski · ✅ **Usunięta** (24.12.2026) |
+| [BIOD-11](#biod-11--drobne-uwagi-informacyjne) | Drobne uwagi informacyjne | ⚪ Informacyjny · ✅ **Usunięta** (24.12.2026), punkt d wymaga decyzji właściciela repozytorium |
 
 **Skala ryzyka:** 🔴 Wysoki: realne przejęcie konta lub ujawnienie poufnych danych · 🟠 Średni: słabość, którą da się wykorzystać w określonych warunkach · 🟡 Niski: utrudnia obronę albo wymaga nietypowych warunków · ⚪ Informacyjny: dobra praktyka.
 
@@ -387,6 +387,23 @@ Pełne usunięcie wymagałoby wariantu 1 lub 2.
 
 **Rekomendacja:** usunąć pole e-mail albo uczynić je opcjonalnym z podanym celem (np. weryfikacja opinii). Zmienić etykietę na „Pseudonim” / „Podpis (opcjonalnie)”.
 
+#### ✅ Status: usunięta (24.12.2026)
+
+Opisane pola zniknęły przy przejściu na Keycloaka. Formularz opinii nie ma pól „Imię i Nazwisko” ani „E-mail”, a opinię podpisuje nazwa użytkownika z konta. Przy tej poprawce sprawdzono jednak minimalizację danych w całym nowym przepływie i usunięto dwa nadmiary:
+
+| Problem | Wdrożenie | Gdzie |
+|---|---|---|
+| Formularz opinii zbierał imię, nazwisko i e-mail | Pola usunięte. Formularz zbiera tylko to, co jest publikowane (uczelnia, kierunek, stopień, miasto, ocena, status, treść). Autor to nazwa użytkownika z konta, a nad formularzem jest informacja „Opinia zostanie opublikowana jako …”. | [ranking.html](ranking.html), [scrypt.js](scrypt.js) |
+| *(znalezione przy poprawce)* Rejestracja wymagała imienia i nazwiska, choć aplikacja ich nie potrzebuje | Imię i nazwisko są opcjonalne (profil użytkownika Keycloaka). W formularzu mają etykietę „(opcjonalnie)” i nie mają gwiazdki. Wymagane zostają tylko login i e-mail, bo e-mail jest potrzebny do resetu hasła. Istniejące konta nie są zmuszane do żadnej akcji. Strona Moje konto pokazuje wtedy nazwę użytkownika i „—”. | [keycloak/init/user-profile.json](keycloak/init/user-profile.json), [keycloak/init/configure.sh](keycloak/init/configure.sh), [messages_pl.properties](keycloak/themes/kns/login/messages/messages_pl.properties) |
+| *(znalezione przy poprawce)* Publiczne API zwracało dokładny czas dodania opinii | Publicznie tylko data (`RRRR-MM-DD`), bo strona i tak pokazuje sam dzień. Pełny znacznik czasu widzi wyłącznie autor w „Moje opinie”. Publiczna lista nie zawiera `sub`, `id` ani e-maila. | [backend/opinions.py](backend/opinions.py) (`public_list`) |
+| Spójność z klauzulą informacyjną | Polityka prywatności i informacja na stronie logowania opisują imię i nazwisko jako opcjonalne oraz publikację samej daty. | [polityka-prywatnosci.html](polityka-prywatnosci.html), [logowanie.html](logowanie.html) |
+
+**Weryfikacja (test automatyczny, 12/12 sprawdzeń zaliczonych):**
+- Rejestracja bez imienia i nazwiska tworzy konto bez wymuszonych akcji i loguje. Rejestracja bez e-maila jest odrzucana.
+- Publiczne API zwraca wyłącznie 9 pól potrzebnych do wyświetlenia i datę bez godziny.
+- Strona Moje konto i ranking poprawnie wyświetlają konto bez imienia i nazwiska.
+- Testy BIOD-05, BIOD-06 i BIOD-08 nadal przechodzą.
+
 ---
 
 ### BIOD-11 – Drobne uwagi informacyjne
@@ -399,6 +416,23 @@ Pełne usunięcie wymagałoby wariantu 1 lub 2.
 | d | **Dane osobowe autorów w historii Git.** Adresy e-mail autorów commitów są widoczne publicznie w repozytorium. Warto rozważyć adresy `noreply` GitHub. | historia `git log` |
 | e | **Formularze z `novalidate`.** Walidacja odbywa się w JS, co jest w porządku. Przy backendzie walidację **trzeba** powtórzyć po stronie serwera. | [logowanie.html:78](logowanie.html#L78), [logowanie.html:107](logowanie.html#L107) |
 | f | **Brak limitów długości pól rejestracji** (`maxlength`). Bardzo długie wartości trafiają do `localStorage` (limit ~5 MB), co może zablokować zapis innych danych. | [logowanie.html:113-150](logowanie.html#L113-L150) |
+
+#### ✅ Status: usunięta (24.12.2026), punkt d wymaga decyzji właściciela repozytorium
+
+| # | Stan | Wdrożenie / uzasadnienie | Gdzie |
+|---|---|---|---|
+| a | ✅ Usunięta (wcześniej) | `.gitignore` obejmuje `.env` i `.env.*` (z wyjątkiem `.env.example`), `backend/data/` (baza SQLite z opiniami), `__pycache__`, środowiska `venv`, katalogi IDE i pliki systemowe. | [.gitignore](.gitignore) |
+| b | ✅ Usunięta | Wszystkie 8 stron ładuje `scrypt.js?v=10` i `style.css?v=10` (jeden numer wersji, podbity przy tej poprawce). Pliki statyczne mają `Cache-Control: no-cache` i `ETag`, więc przeglądarka zawsze sprawdza aktualność i nie użyje starej, niezałatanej wersji. Skrypt jest serwowany z własnego serwera (`script-src 'self'`), więc SRI nie jest potrzebne. | `*.html`, [backend/app.py](backend/app.py) |
+| c | ✅ Usunięta | Backend kompresuje gzipem pliki `.json`, `.js`, `.css`, `.html` i `.svg`. `dane_studenci.json` przesyła się jako ≈ 151 KB zamiast 4,4 MB (−96%). Wersja skompresowana jest liczona raz i trzymana w pamięci do zmiany pliku. Ma osobny `ETag` i nagłówek `Vary: Accept-Encoding`. Skrypt pobiera dane z `cache: "no-cache"` zamiast `"no-store"`, więc przy kolejnych wejściach przeglądarka dostaje `304 Not Modified` (ok. 0,8 KB samych nagłówków). Odpowiedzi `/api/*` i `/auth/*` **nie są** kompresowane, bo kompresja treści z danymi sesji i tajnymi wartościami otwiera drogę do ataku BREACH. | [backend/app.py](backend/app.py) (`public_file`, `_gzipped`), [scrypt.js](scrypt.js) (`loadData`) |
+| d | ⚠️ Wymaga decyzji | Historia Git zawiera adresy e-mail autorów (dwie domeny). Usunięcie ich wymaga przepisania historii (`git filter-repo --mailmap`) i wymuszonego wypchnięcia (`push --force`), co zmienia identyfikatory wszystkich commitów i psuje kopie u innych osób. Kopie już pobrane i tak zachowają stare dane. Dlatego historii nie zmieniono bez zgody właściciela. **Zalecenie na przyszłość:** w GitHub włączyć *Settings → Emails → Keep my email addresses private* i *Block command line pushes that expose my email*, a lokalnie ustawić `git config user.email <id>+<login>@users.noreply.github.com`. | historia `git log` |
+| e | ✅ Usunięta (wcześniej) | Rejestracja i logowanie przeszły do Keycloaka, który waliduje dane po stronie serwera. Jedyny formularz aplikacji z `novalidate` (opinie) ma pełną walidację serwerową: `OpinionStore.validate` sprawdza pola, długości, ocenę, status i zgodność z katalogiem kierunków. | [ranking.html](ranking.html), [backend/opinions.py](backend/opinions.py) |
+| f | ✅ Usunięta | Dane konta nie trafiają już do `localStorage`. Pola rejestracji mają limity długości w profilu użytkownika Keycloaka (walidator `length`, max 255). Formularz opinii ma `maxlength` na treści (500) i, od tej poprawki, na polu miasta (100). Backend ogranicza też rozmiar żądania (`MAX_CONTENT_LENGTH` = 16 KB). | [keycloak/init/user-profile.json](keycloak/init/user-profile.json), [ranking.html](ranking.html), [backend/app.py](backend/app.py) |
+
+**Weryfikacja (test automatyczny, 21/21 sprawdzeń zaliczonych):**
+- `dane_studenci.json` przychodzi jako gzip (< 10% oryginału) i po dekompresji jest identyczny bajt w bajt z plikiem. `If-None-Match` daje `304` bez treści. Klient bez obsługi gzip dostaje oryginał, a `ETag` wariantu gzip do niego nie pasuje.
+- JS, CSS, HTML i SVG są kompresowane i zachowują nagłówki bezpieczeństwa (CSP, `nosniff`). `/api/me` i `/api/opinions` nie są kompresowane i mają `no-store`.
+- W przeglądarce (Edge) pierwsze wejście na ranking przesyła < 300 KB danych. Ponowne wejście kończy się rewalidacją: przesłane są tylko nagłówki. Ranking renderuje się bez błędów JS i bez naruszeń CSP. Pole miasta ma `maxlength=100`.
+- Testy regresyjne BIOD-04 do BIOD-10 nadal przechodzą.
 
 ---
 

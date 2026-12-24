@@ -113,7 +113,8 @@ class OpinionStore:
                 "SELECT author, city, uni, major, degree, rating, status, opinion, created_at "
                 "FROM opinions ORDER BY created_at DESC, id DESC LIMIT ?", (PUBLIC_LIMIT,)
             ).fetchall()
-        return [dict(r) for r in rows]
+        # BIOD-10 (minimalizacja danych): publicznie tylko data dodania, bez godziny co do sekundy
+        return [{**dict(r), "created_at": r["created_at"][:10]} for r in rows]
 
     def list_for_user(self, user_sub: str) -> list[dict]:
         with self._connect() as db:

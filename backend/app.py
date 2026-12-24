@@ -13,6 +13,7 @@ Uruchomienie:  python backend/app.py   ->   http://localhost:8000
 """
 from __future__ import annotations
 
+import gzip
 import logging
 import os
 import re
@@ -25,7 +26,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
-from flask import Flask, abort, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
 
 from opinions import Catalog, DuplicateOpinion, OpinionStore, RateLimited, ValidationError
 
@@ -483,12 +484,64 @@ def font_file(name: str):
     return send_from_directory(ROOT_DIR / "fonts", name, mimetype="font/woff2", max_age=30 * 24 * 3600)
 
 
+# BIOD-11: kompresja gzip plików statycznych (głównie 4,4 MB dane_studenci.json).
+# Tylko pliki publiczne – odpowiedzi /api i /auth NIE są kompresowane (ochrona przed BREACH).
+GZIP_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+}
+GZIP_MIN_SIZE = 1024
+_gzip_cache: dict[str, tuple[float, int, bytes]] = {}
+_gzip_lock = threading.Lock()
+
+
+def _accepts_gzip() -> bool:
+    for part in request.headers.get("Accept-Encoding", "").split(","):
+        token, _, params = part.strip().partition(";")
+        if token.strip().lower() in ("gzip", "*"):
+            q = params.strip().replace(" ", "")
+            return q not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+    return False
+
+
+def _gzipped(path: Path) -> tuple[float, int, bytes]:
+    st = path.stat()
+    key = str(path)
+    with _gzip_lock:
+        hit = _gzip_cache.get(key)
+        if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+            return hit
+    data = gzip.compress(path.read_bytes(), compresslevel=6, mtime=0)
+    entry = (st.st_mtime, st.st_size, data)
+    with _gzip_lock:
+        _gzip_cache[key] = entry
+    return entry
+
+
 @app.get("/<path:filename>")
 def public_file(filename: str):
     if "/" in filename or "\\" in filename or filename.startswith("."):
         abort(404)
-    if Path(filename).suffix.lower() not in PUBLIC_EXTENSIONS and filename not in PUBLIC_FILES:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in PUBLIC_EXTENSIONS and filename not in PUBLIC_FILES:
         abort(404)
+    path = ROOT_DIR / filename
+    if suffix in GZIP_TYPES and path.is_file() and path.stat().st_size >= GZIP_MIN_SIZE:
+        if _accepts_gzip():
+            mtime, size, data = _gzipped(path)
+            response = Response(data, mimetype=GZIP_TYPES[suffix])
+            response.headers["Content-Encoding"] = "gzip"
+            # Osobny ETag dla wariantu skompresowanego (inne bajty niż oryginał).
+            response.set_etag(f"{int(mtime * 1000)}-{size}-gz")
+            response.last_modified = mtime
+            response.cache_control.no_cache = True
+        else:
+            response = send_from_directory(ROOT_DIR, filename)
+        response.vary.add("Accept-Encoding")
+        return response.make_conditional(request)
     return send_from_directory(ROOT_DIR, filename)
 
 
