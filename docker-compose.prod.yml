@@ -19,7 +19,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:19.0-alpine
     logging: *logging
     environment:
       POSTGRES_DB: keycloak
