@@ -9,7 +9,7 @@ Wzorzec BFF (Backend-for-Frontend):
     ciasteczku HttpOnly + SameSite=Lax; dane sesji są po stronie serwera,
   * backend serwuje też statyczne pliki strony (ta sama domena = brak CORS).
 
-Uruchomienie:  python backend/app.py   ->   http://localhost:8000
+Uruchomienie:  python backend/app.py   ->   http://localhost:8000   (serwer WSGI waitress)
 """
 from __future__ import annotations
 
@@ -27,6 +27,11 @@ import requests
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
+from joserfc import jwt as jose_jwt
+from joserfc.errors import JoseError
+from joserfc.jwk import KeySet
+from joserfc.jws import JWSRegistry
+from werkzeug.security import safe_join
 
 from opinions import Catalog, DuplicateOpinion, OpinionStore, RateLimited, ValidationError
 
@@ -52,6 +57,9 @@ def origin_of(url: str) -> str:
 
 APP_URL = env("APP_URL", "http://localhost:8000").rstrip("/")
 KEYCLOAK_URL = env("KEYCLOAK_URL", "http://localhost:8180").rstrip("/")
+# BIOD-15: API administratora Keycloaka nie jest dostępne pod publicznym adresem (8180),
+# tylko przez osobny port administracyjny proxy (lokalnie 127.0.0.1:8181).
+KEYCLOAK_ADMIN_URL = env("KEYCLOAK_ADMIN_URL", "http://localhost:8181").rstrip("/")
 REALM = env("KEYCLOAK_REALM", "kierunek-na-studia")
 CLIENT_ID = env("KNS_CLIENT_ID", "kns-web")
 CLIENT_SECRET = env("KNS_CLIENT_SECRET")
@@ -94,12 +102,15 @@ class SessionStore:
         self._data: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def create(self, sub: str, user: dict, id_token: str | None) -> str:
+    def create(self, sub: str, user: dict, id_token: str | None, kc_sid: str | None) -> str:
+        """`kc_sid` – identyfikator sesji w Keycloaku (claim `sid` ID tokenu), potrzebny,
+        żeby wylogowanie kanałem zwrotnym zakończyło dokładnie tę sesję."""
         sid = secrets.token_urlsafe(32)
         now = time.time()
         with self._lock:
             self._purge(now)
-            self._data[sid] = {"sub": sub, "user": user, "id_token": id_token, "created": now, "last_seen": now}
+            self._data[sid] = {"sub": sub, "user": user, "id_token": id_token, "kc_sid": kc_sid,
+                               "created": now, "last_seen": now}
         return sid
 
     def get(self, sid: str) -> dict | None:
@@ -118,11 +129,21 @@ class SessionStore:
         with self._lock:
             return self._data.pop(sid, None)
 
-    def drop_user(self, sub: str) -> None:
-        """Kończy wszystkie sesje danego konta (np. po jego usunięciu)."""
+    def drop_user(self, sub: str) -> int:
+        """Kończy wszystkie sesje danego konta (np. po jego usunięciu lub zablokowaniu)."""
         with self._lock:
-            for sid in [sid for sid, e in self._data.items() if e["sub"] == sub]:
+            sids = [sid for sid, e in self._data.items() if e["sub"] == sub]
+            for sid in sids:
                 del self._data[sid]
+        return len(sids)
+
+    def drop_kc_session(self, kc_sid: str) -> int:
+        """Kończy sesje aplikacji powiązane z sesją Keycloaka `kc_sid`."""
+        with self._lock:
+            sids = [sid for sid, e in self._data.items() if e.get("kc_sid") == kc_sid]
+            for sid in sids:
+                del self._data[sid]
+        return len(sids)
 
     def subs(self) -> set[str]:
         with self._lock:
@@ -156,9 +177,11 @@ def current_session() -> dict | None:
 # dane, które przechowuje (opinie, sesje):
 #   * od razu, gdy użytkownik wróci na stronę po usunięciu konta (/api/me),
 #   * okresowo (CLEANUP_INTERVAL), co obejmuje też konta usunięte przez administratora.
+# BIOD-13: konto zablokowane (enabled=false) traci sesje w aplikacji, ale jego opinie zostają.
 # Konto serwisowe klienta ma w Keycloaku tylko rolę realm-management/view-users (odczyt).
 CLEANUP_INTERVAL = 15 * 60
 KEYCLOAK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+ACTIVE, DISABLED, MISSING = "active", "disabled", "missing"
 
 
 class KeycloakUsers:
@@ -171,22 +194,26 @@ class KeycloakUsers:
         with self._lock:
             if self._token and time.time() < self._expires - 30:
                 return self._token
-            r = requests.post(f"{ISSUER}/protocol/openid-connect/token", data={"grant_type": "client_credentials"},
+            r = requests.post(f"{KEYCLOAK_ADMIN_URL}/realms/{REALM}/protocol/openid-connect/token",
+                              # kc-admin-api: od Keycloaka 26.8.2 wymagany scope (audience) API administratora
+                              data={"grant_type": "client_credentials", "scope": "kc-admin-api"},
                               auth=(CLIENT_ID, CLIENT_SECRET), timeout=5)
             r.raise_for_status()
             data = r.json()
             self._token, self._expires = data["access_token"], time.time() + int(data.get("expires_in", 60))
             return self._token
 
-    def exists(self, sub: str) -> bool:
-        """True/False. Gdy nie da się tego ustalić (Keycloak niedostępny, brak uprawnień),
-        rzuca wyjątek – wtedy nic nie jest usuwane."""
+    def status(self, sub: str) -> str:
+        """ACTIVE / DISABLED / MISSING. Gdy nie da się tego ustalić (Keycloak niedostępny,
+        brak uprawnień), rzuca wyjątek – wtedy nic nie jest usuwane."""
         if not KEYCLOAK_ID.fullmatch(sub or ""):
             raise ValueError("nieprawidłowy identyfikator konta")
-        r = requests.get(f"{KEYCLOAK_URL}/admin/realms/{REALM}/users/{sub}",
+        r = requests.get(f"{KEYCLOAK_ADMIN_URL}/admin/realms/{REALM}/users/{sub}",
                          headers={"Authorization": f"Bearer {self._admin_token()}"}, timeout=5)
-        if r.status_code in (200, 404):
-            return r.status_code == 200
+        if r.status_code == 404:
+            return MISSING
+        if r.status_code == 200:
+            return ACTIVE if r.json().get("enabled") is True else DISABLED
         raise RuntimeError(f"Keycloak zwrócił HTTP {r.status_code}")
 
 
@@ -199,12 +226,18 @@ def erase_user_data(sub: str) -> None:
     log.info("Usunięto dane konta %s (opinie: %d, sesje zakończone)", sub, removed)
 
 
+def apply_account_status(sub: str, status: str) -> None:
+    if status == MISSING:
+        erase_user_data(sub)
+    elif status == DISABLED and store.drop_user(sub):
+        log.info("Konto %s jest zablokowane – sesje zakończone", sub)
+
+
 def cleanup_deleted_accounts() -> None:
-    """Usuwa opinie i sesje kont, których nie ma już w Keycloaku."""
+    """Usuwa opinie i sesje kont usuniętych z Keycloaka; kończy sesje kont zablokowanych."""
     for sub in opinion_store.user_subs() | store.subs():
         try:
-            if not kc_users.exists(sub):
-                erase_user_data(sub)
+            apply_account_status(sub, kc_users.status(sub))
         except ValueError:
             continue
         except Exception as exc:  # Keycloak niedostępny – spróbujemy przy następnym przebiegu
@@ -307,6 +340,14 @@ def delete_account():
         return redirect("/moje-konto.html?akcja=blad")
 
 
+OAUTH_ERRORS = {
+    "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type",
+    "invalid_scope", "server_error", "temporarily_unavailable", "login_required",
+    "interaction_required", "consent_required", "account_selection_required",
+    "invalid_request_uri", "invalid_request_object", "request_not_supported",
+}
+
+
 @app.get("/auth/callback")
 def callback():
     """Powrót z Keycloaka po logowaniu, rejestracji albo akcji konta: weryfikacja odpowiedzi,
@@ -314,7 +355,10 @@ def callback():
     wpisuje się je tylko na stronie Keycloaka, który przechowuje jego skrót Argon2id."""
     action = session.pop("kc_action", None)
     if request.args.get("error"):
-        log.warning("Keycloak zwrócił błąd: %s", request.args.get("error", "")[:100])
+        # BIOD-19: do logu trafia tylko kod z listy (RFC 6749 / OIDC), nigdy tekst z adresu –
+        # znaki nowej linii pozwalałyby dopisać do logu fałszywe wpisy.
+        error = request.args.get("error")
+        log.warning("Keycloak zwrócił błąd: %s", error if error in OAUTH_ERRORS else "(nieznany kod)")
         if action and current_session() is not None:
             return redirect("/moje-konto.html?akcja=anulowano")
         return redirect("/logowanie.html?blad=logowanie")
@@ -346,9 +390,54 @@ def callback():
     }
     # Access/refresh token nie są przechowywane – aplikacja nie wywołuje API w imieniu użytkownika.
     # ID token zostaje tylko jako `id_token_hint` przy wylogowaniu.
-    session["sid"] = store.create(claims.get("sub", ""), user, token.get("id_token"))
+    session["sid"] = store.create(claims.get("sub", ""), user, token.get("id_token"), claims.get("sid"))
     log.info("Zalogowano użytkownika %s", claims.get("sub"))
     return redirect(next_url)
+
+
+# BIOD-13: OIDC Back-Channel Logout 1.0. Keycloak wywołuje ten adres (serwer–serwer), gdy sesja
+# użytkownika kończy się w Keycloaku: wylogowanie na innym urządzeniu, „wyloguj wszystkie sesje”
+# u administratora, zmiana hasła z wylogowaniem pozostałych sesji. Żądanie nie pochodzi
+# z przeglądarki, więc zamiast kontroli Origin backend sprawdza podpisany logout token.
+BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+LOGOUT_TOKEN_CLAIMS = jose_jwt.JWTClaimsRegistry(
+    iss={"essential": True, "value": ISSUER},
+    aud={"essential": True, "value": CLIENT_ID},
+    iat={"essential": True},
+    jti={"essential": True},
+    leeway=60,
+)
+
+
+def verify_logout_token(raw: str) -> dict:
+    """Podpis (klucze realmu z JWKS, tylko RS256), iss, aud, iat/exp, zdarzenie
+    backchannel-logout, brak nonce, obecne sub lub sid – wymagania specyfikacji, pkt 2.6."""
+    registry = JWSRegistry(algorithms=["RS256"])
+    try:
+        token = jose_jwt.decode(raw, KeySet.import_key_set(oauth.keycloak.fetch_jwk_set()), registry=registry)
+    except JoseError:
+        # Keycloak mógł zmienić klucze – jedna próba z odświeżonym JWKS
+        token = jose_jwt.decode(raw, KeySet.import_key_set(oauth.keycloak.fetch_jwk_set(force=True)), registry=registry)
+    claims = token.claims
+    LOGOUT_TOKEN_CLAIMS.validate(claims)
+    if not isinstance(claims.get("events"), dict) or BACKCHANNEL_EVENT not in claims["events"]:
+        raise ValueError("brak zdarzenia backchannel-logout")
+    if "nonce" in claims or not (claims.get("sub") or claims.get("sid")):
+        raise ValueError("nieprawidłowy logout token")
+    return claims
+
+
+@app.post("/auth/backchannel-logout")
+def backchannel_logout():
+    raw = request.form.get("logout_token", "")
+    try:
+        claims = verify_logout_token(raw)
+    except Exception as exc:
+        log.warning("Odrzucono logout token: %s", type(exc).__name__)
+        return api_error(400, "invalid_request")
+    dropped = store.drop_kc_session(claims["sid"]) if claims.get("sid") else store.drop_user(claims["sub"])
+    log.info("Wylogowanie kanałem zwrotnym: konto %s, zakończone sesje: %d", claims.get("sub"), dropped)
+    return "", 200
 
 
 @app.post("/auth/logout")
@@ -390,7 +479,7 @@ def me():
         return jsonify(authenticated=False)
     if entry.get("pending_delete"):
         try:
-            deleted = not kc_users.exists(entry["sub"])
+            deleted = kc_users.status(entry["sub"]) == MISSING
         except Exception as exc:
             log.warning("Nie udało się sprawdzić konta w Keycloaku: %s", exc)
             deleted = False
@@ -414,6 +503,25 @@ def require_user() -> dict | None:
     return entry if entry and entry.get("sub") else None
 
 
+def require_active_user():
+    """BIOD-13: przed zapisem (dodanie/usunięcie opinii) sprawdza w Keycloaku, czy konto nadal
+    istnieje i nie jest zablokowane. Zwraca (sesja, None) albo (None, odpowiedź z błędem).
+    Gdy Keycloak nie odpowiada, zapis jest odrzucany (bezpieczniej niż przepuścić)."""
+    entry = require_user()
+    if entry is None:
+        return None, api_error(401, "Zaloguj się ponownie.")
+    try:
+        status = kc_users.status(entry["sub"])
+    except Exception as exc:
+        log.warning("Nie udało się sprawdzić konta w Keycloaku: %s", exc)
+        return None, api_error(503, "Serwis logowania jest chwilowo niedostępny. Spróbuj ponownie za chwilę.")
+    if status != ACTIVE:
+        apply_account_status(entry["sub"], status)
+        session.clear()
+        return None, api_error(401, "Twoja sesja wygasła. Zaloguj się ponownie.")
+    return entry, None
+
+
 def check_write_request():
     """Żądania zmieniające dane: tylko z naszej strony (Origin) i tylko jako JSON
     (formularz z obcej strony nie może wysłać application/json bez zgody CORS)."""
@@ -433,9 +541,11 @@ def list_opinions():
 def add_opinion():
     if (err := check_write_request()) is not None:
         return err
-    entry = require_user()
-    if entry is None:
+    if require_user() is None:
         return api_error(401, "Zaloguj się, aby dodać opinię.")
+    entry, err = require_active_user()
+    if err is not None:
+        return err
     try:
         created = opinion_store.add(entry["sub"], entry["user"]["username"], request.get_json(silent=True))
     except ValidationError as exc:
@@ -460,9 +570,9 @@ def my_opinions():
 def delete_my_opinion(opinion_id: int):
     if (err := check_write_request()) is not None:
         return err
-    entry = require_user()
-    if entry is None:
-        return api_error(401, "Zaloguj się ponownie.")
+    entry, err = require_active_user()
+    if err is not None:
+        return err
     if not opinion_store.delete_for_user(entry["sub"], opinion_id):
         return api_error(404, "Nie znaleziono opinii.")
     log.info("Usunięto opinię %s (użytkownik %s)", opinion_id, entry["sub"])
@@ -532,12 +642,17 @@ def _gzipped(path: Path) -> tuple[float, int, bytes]:
 
 @app.get("/<path:filename>")
 def public_file(filename: str):
-    if "/" in filename or "\\" in filename or filename.startswith("."):
+    # BIOD-18: tylko zwykła nazwa pliku z katalogu strony. Dwukropek odrzucony, bo w Windows
+    # „D:plik.html” to ścieżka na innym dysku (pathlib zignorowałby ROOT_DIR).
+    if any(c in filename for c in "/\\:\0") or filename.startswith("."):
         abort(404)
     suffix = Path(filename).suffix.lower()
     if suffix not in PUBLIC_EXTENSIONS and filename not in PUBLIC_FILES:
         abort(404)
-    path = ROOT_DIR / filename
+    joined = safe_join(str(ROOT_DIR), filename)
+    path = Path(joined).resolve() if joined else None
+    if path is None or path.parent != ROOT_DIR:
+        abort(404)
     if suffix in GZIP_TYPES and path.is_file() and path.stat().st_size >= GZIP_MIN_SIZE:
         if _accepts_gzip():
             mtime, size, data = _gzipped(path)
@@ -606,13 +721,15 @@ def security_headers(response):
 
 if __name__ == "__main__":
     threading.Thread(target=_cleanup_loop, name="kns-cleanup", daemon=True).start()
-    port = urlsplit(APP_URL).port or 8000
-    # Serwer deweloperski Flask – na produkcji uruchom aplikację przez serwer WSGI (np. waitress/gunicorn) za HTTPS.
-    from werkzeug.serving import WSGIRequestHandler
+    # BIOD-16: produkcyjny serwer WSGI waitress zamiast serwera deweloperskiego Werkzeuga
+    # (limity nagłówków i treści żądań, odporność na wolnych klientów). HTTPS zapewnia proxy
+    # przed aplikacją (docker-compose.prod.yml). ident="kns" – BIOD-07: nagłówek Server bez wersji.
+    from waitress import serve
 
-    class QuietHandler(WSGIRequestHandler):
-        """BIOD-07: nagłówek Server bez wersji Werkzeuga i Pythona."""
-        def version_string(self) -> str:
-            return "kns"
-
-    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=port, debug=False, request_handler=QuietHandler)
+    port = int(os.environ.get("PORT") or urlsplit(APP_URL).port or 8000)
+    host = os.environ.get("HOST", "127.0.0.1")
+    log.info("Aplikacja działa: %s (serwer waitress, %s:%d)", APP_URL, host, port)
+    # Za proxy HTTPS (produkcja) waitress przyjmuje X-Forwarded-* tylko od adresu TRUSTED_PROXY.
+    proxy = {"trusted_proxy": os.environ["TRUSTED_PROXY"],
+             "trusted_proxy_headers": "x-forwarded-for x-forwarded-proto"} if os.environ.get("TRUSTED_PROXY") else {}
+    serve(app, host=host, port=port, ident="kns", threads=8, max_request_body_size=64 * 1024, **proxy)

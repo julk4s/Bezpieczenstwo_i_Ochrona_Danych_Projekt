@@ -17,3 +17,6 @@ backend/data/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Certyfikaty TLS konfiguracji produkcyjnej (klucz prywatny!)
+deploy/certs/

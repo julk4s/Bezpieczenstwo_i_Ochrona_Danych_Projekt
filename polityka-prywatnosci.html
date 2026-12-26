@@ -73,15 +73,15 @@
           <section id="administrator">
             <h2>1. Administrator danych</h2>
             <p>Administratorami danych są autorzy serwisu „Kierunek na Studia”, zrealizowanego jako projekt studencki: Julia Swatowska i Marek Socha.</p>
-            <p>Kontakt w sprawach danych osobowych: <strong>[adres e-mail administratora – do uzupełnienia przed publikacją serwisu]</strong>. Większość praw możesz wykonać sam, bez kontaktu z nami (zob. punkt 7).</p>
+            <p>Kontakt w sprawach danych osobowych: <a class="link-btn" href="mailto:aknsbiod@interia.pl">aknsbiod@interia.pl</a>. Większość praw możesz wykonać sam, bez kontaktu z nami (zob. punkt 7).</p>
           </section>
 
           <section id="dane">
             <h2>2. Jakie dane przetwarzamy</h2>
             <ul>
-              <li><strong>Konto:</strong> nazwa użytkownika, adres e-mail i hasło, a jeśli je podasz, także imię i nazwisko (są opcjonalne i wyświetlamy je tylko Tobie, na stronie Moje konto). E-mail jest potrzebny do resetu hasła. Hasło jest przechowywane wyłącznie jako skrót kryptograficzny (Argon2), nikt nie zna jego treści. Konta prowadzi serwer tożsamości Keycloak działający na serwerze administratora.</li>
+              <li><strong>Konto:</strong> nazwa użytkownika, adres e-mail i hasło, a jeśli je podasz, także imię i nazwisko (są opcjonalne i wyświetlamy je tylko Tobie, na stronie Moje konto). E-mail jest potrzebny do potwierdzenia rejestracji i resetu hasła. Hasło jest przechowywane wyłącznie jako skrót kryptograficzny (Argon2), nikt nie zna jego treści. Konta prowadzi serwer tożsamości Keycloak działający na serwerze administratora.</li>
               <li><strong>Opinie:</strong> uczelnia, kierunek, stopień, miasto, ocena, status (student lub absolwent), treść opinii, data dodania i powiązanie z kontem. Publicznie widoczna jest tylko <strong>nazwa użytkownika</strong> autora i data dodania (bez godziny), nigdy imię, nazwisko ani e-mail.</li>
-              <li><strong>Dane techniczne i bezpieczeństwa:</strong> adres IP, data i godzina oraz adres odwiedzanej strony (logi serwera), licznik nieudanych prób logowania na koncie.</li>
+              <li><strong>Dane techniczne i bezpieczeństwa:</strong> adres IP, data i godzina oraz adres odwiedzanej strony (logi serwera), licznik nieudanych prób logowania na koncie oraz <strong>dziennik zdarzeń konta</strong> w Keycloaku: logowania (także nieudane), wylogowania, rejestracja, potwierdzenie e-maila, zmiany hasła i danych, wraz z datą, adresem IP i identyfikatorem konta.</li>
               <li><strong>Ciasteczka i pamięć przeglądarki:</strong> ciasteczko sesji <code>kns_session</code> (losowy identyfikator, niezbędny do utrzymania logowania), ciasteczka sesji logowania Keycloak oraz zapis <code>kns_a11y_v1</code> w pamięci przeglądarki (wybrany rozmiar tekstu i tryb kontrastowy). Ten ostatni nie opuszcza Twojego urządzenia. Nie używamy ciasteczek reklamowych ani analitycznych.</li>
             </ul>
           </section>
@@ -92,9 +92,9 @@
               <table>
                 <thead><tr><th scope="col">Cel</th><th scope="col">Dane</th><th scope="col">Podstawa prawna</th></tr></thead>
                 <tbody>
-                  <tr><td>Założenie i prowadzenie konta, logowanie, reset hasła e-mailem</td><td>dane konta, ciasteczka sesji</td><td>art. 6 ust. 1 lit. b RODO (świadczenie usługi, o którą prosisz)</td></tr>
+                  <tr><td>Założenie i prowadzenie konta, potwierdzenie adresu e-mail, logowanie, reset hasła e-mailem</td><td>dane konta, ciasteczka sesji</td><td>art. 6 ust. 1 lit. b RODO (świadczenie usługi, o którą prosisz)</td></tr>
                   <tr><td>Publikowanie Twoich opinii pod nazwą użytkownika</td><td>opinie, nazwa użytkownika</td><td>art. 6 ust. 1 lit. b RODO</td></tr>
-                  <tr><td>Ochrona kont i serwisu: blokada po nieudanych próbach logowania, limit prób z jednego adresu IP, wykrywanie nadużyć</td><td>dane techniczne i bezpieczeństwa</td><td>art. 6 ust. 1 lit. f RODO (prawnie uzasadniony interes: bezpieczeństwo)</td></tr>
+                  <tr><td>Ochrona kont i serwisu: blokada po nieudanych próbach logowania, limit prób z jednego adresu IP, dziennik zdarzeń konta, wykrywanie nadużyć i wyjaśnianie incydentów</td><td>dane techniczne i bezpieczeństwa</td><td>art. 6 ust. 1 lit. f RODO (prawnie uzasadniony interes: bezpieczeństwo)</td></tr>
                   <tr><td>Zapamiętanie ustawień dostępności</td><td><code>kns_a11y_v1</code> (tylko w przeglądarce)</td><td>art. 6 ust. 1 lit. f RODO; zapis niezbędny do działania funkcji, o którą prosisz</td></tr>
                 </tbody>
               </table>
@@ -108,6 +108,7 @@
               <li><strong>Opinie:</strong> do czasu usunięcia opinii albo konta. Po usunięciu konta opinie są usuwane automatycznie, najpóźniej w ciągu 15 minut.</li>
               <li><strong>Sesja w serwisie:</strong> wygasa po 30 minutach bezczynności, najpóźniej 8 godzin od zalogowania.</li>
               <li><strong>Licznik nieudanych logowań:</strong> do 12 godzin.</li>
+              <li><strong>Dziennik zdarzeń konta (Keycloak):</strong> 30 dni, potem wpisy są usuwane automatycznie. Dziennik czynności administratorów: 90 dni.</li>
               <li><strong>Logi serwera:</strong> przez krótki czas, w ograniczonym rozmiarze (starsze wpisy są automatycznie nadpisywane).</li>
             </ul>
           </section>
@@ -152,7 +153,7 @@
             </ul>
           </section>
 
-          <p class="policy-meta">Ostatnia aktualizacja: 24 grudnia 2026 r.</p>
+          <p class="policy-meta">Ostatnia aktualizacja: 26 grudnia 2026 r.</p>
         </article>
       </div>
     </section>

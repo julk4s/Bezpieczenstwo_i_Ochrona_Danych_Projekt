@@ -24,6 +24,7 @@ Repozytorium stworzone na potrzeby projektu studenckiego na przedmiot Bezpiecze�
 | `GET /auth/action/haslo`, `GET /auth/action/dane` | zmiana hasła / edycja danych w Keycloaku |
 | `GET /auth/callback` | powrót z Keycloaka, utworzenie sesji |
 | `POST /auth/logout` | wylogowanie (lokalnie i w Keycloaku) |
+| `POST /auth/backchannel-logout` | wywoływany przez Keycloak (serwer–serwer): koniec sesji w Keycloaku kończy sesję w aplikacji |
 | `GET /api/me` | `{authenticated, user}` |
 | `GET /api/opinions` | publiczna lista opinii (autor = nazwa użytkownika) |
 | `POST /api/opinions` | dodanie opinii (zalogowany, JSON, kontrola `Origin`) |
@@ -33,6 +34,13 @@ Repozytorium stworzone na potrzeby projektu studenckiego na przedmiot Bezpiecze�
 
 ### Prywatność (RODO)
 Klauzula informacyjna i zasady publikowania opinii są w `polityka-prywatnosci.html`. Użytkownik może sam usunąć konto na stronie „Moje konto”. Keycloak usuwa wtedy konto, a backend usuwa opinie i sesje: od razu po powrocie na stronę i dodatkowo co 15 minut dla kont, których nie ma już w Keycloaku. Do tego sprawdzenia klient `kns-web` ma konto serwisowe z rolą tylko do odczytu `view-users` (ustawia je `keycloak-init`).
+
+### Rejestracja i sesje
+- Rejestracja wymaga potwierdzenia adresu e-mail. Formularz pyta tylko o nazwę użytkownika i e-mail, a hasło ustawia się po kliknięciu linku z wiadomości. Dzięki temu nikt nie założy konta z hasłem na cudzy adres (BIOD-14).
+- Gdy sesja kończy się w Keycloaku (wylogowanie z innego urządzenia, „wyloguj sesje” u administratora, zmiana hasła), Keycloak wywołuje `POST /auth/backchannel-logout` i backend kończy sesję w aplikacji. Przed dodaniem lub usunięciem opinii backend sprawdza, czy konto nie zostało zablokowane (BIOD-13).
+
+### Panel administratora
+Panel Keycloaka jest pod osobnym adresem **http://localhost:8181/admin**. Pod adresem publicznym (8180) ścieżki `/admin` i `/realms/master` zwracają 404 (BIOD-15). Konto administratora ma nazwę z `KC_ADMIN_USER` i hasło z `KC_ADMIN_PASSWORD`. Przy pierwszym logowaniu Keycloak każe skonfigurować kod jednorazowy (OTP) w aplikacji uwierzytelniającej w telefonie. `keycloak-init` loguje się osobnym kontem serwisowym `kns-automation` (`KC_AUTOMATION_SECRET`).
 
 ### Odzyskiwanie hasła
 Na stronie logowania Keycloak jest link **„Nie pamiętasz hasła?”**. Po podaniu loginu lub e-maila Keycloak wysyła wiadomość z jednorazowym linkiem do ustawienia nowego hasła. Lokalnie wiadomości nie wychodzą do internetu: przechwytuje je **Mailpit**, a skrzynka jest pod adresem http://localhost:8025. Na produkcji trzeba w realmie ustawić prawdziwy serwer SMTP (Realm settings → Email).
@@ -49,7 +57,7 @@ Wymagania: **Docker Desktop** i **Python 3.10+**.
    ```
    docker compose up -d
    ```
-   Pierwsze uruchomienie trwa ok. 1 minuty. Realm `kierunek-na-studia` i klient `kns-web` są importowane automatycznie z `keycloak/realm-kns.json`. Panel administratora: http://localhost:8180/admin (login i hasło z `.env`).
+   Pierwsze uruchomienie trwa ok. 1 minuty. Realm `kierunek-na-studia` i klient `kns-web` są importowane automatycznie z `keycloak/realm-kns.json`. Panel administratora: http://localhost:8181/admin (login i hasło z `.env`, przy pierwszym logowaniu konfiguracja OTP).
 3. **Backend**:
    ```
    python -m venv .venv
@@ -57,14 +65,27 @@ Wymagania: **Docker Desktop** i **Python 3.10+**.
    pip install -r backend/requirements.txt
    python backend/app.py
    ```
+   Backend działa na serwerze WSGI **waitress**.
 4. Otwórz **http://localhost:8000**. Zwykły `python -m http.server` też pokaże stronę, ale logowanie będzie wtedy niedostępne.
 
 Zatrzymanie Keycloaka: `docker compose down`. Konta zostają w wolumenie `keycloak-db`, a `docker compose down -v` usuwa je razem z nim.
 
 > Uwaga: realm jest importowany tylko przy pierwszym starcie. Po zmianie `keycloak/realm-kns.json` albo `KNS_CLIENT_SECRET` wykonaj `docker compose down -v && docker compose up -d` (to usuwa wszystkie konta) albo zmień ustawienia w panelu administratora. Zmiany w motywie (`keycloak/themes/kns`) są widoczne od razu po odświeżeniu strony.
 
-### Przed wdrożeniem produkcyjnym
-- Keycloak w trybie `start` (nie `start-dev`) z HTTPS i bazą PostgreSQL,
-- `APP_URL` z `https://` (backend włączy wtedy flagę `Secure` ciasteczka i HSTS),
-- backend przez serwer WSGI (np. `waitress`, `gunicorn`), a sesje w Redisie, jeśli działa więcej niż jedna instancja,
-- prawdziwy serwer SMTP zamiast Mailpit i włączenie weryfikacji adresu e-mail przy rejestracji (`verifyEmail`).
+### Wdrożenie produkcyjne (BIOD-16)
+Plik `docker-compose.prod.yml` uruchamia wszystko w kontenerach:
+- Keycloak w trybie `start` z bazą PostgreSQL i stałym adresem (`KC_HOSTNAME`),
+- nginx z TLS dla aplikacji i Keycloaka, z przekierowaniem HTTP→HTTPS i HSTS. Certyfikaty umieść w `deploy/certs/fullchain.pem` i `deploy/certs/privkey.pem`, np. z Let's Encrypt. Ten katalog jest w `.gitignore`,
+- backend na waitress, z `APP_URL` z `https://`, więc ciasteczko ma flagę `Secure`,
+- prawdziwy serwer SMTP (`KC_SMTP_*`) zamiast Mailpita,
+- panel administratora dostępny tylko z adresów `ADMIN_ALLOW_CIDR` (sieć administracyjna lub VPN).
+
+```
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+Zmienne opisuje sekcja „Produkcja” w `.env.example`. Jeśli działa więcej niż jedna instancja backendu, sesje trzeba przenieść do Redisa.
+
+### Aktualizacje zależności
+Dependabot (`.github/dependabot.yml`) co tydzień sprawdza biblioteki Pythona, obrazy Docker i akcje GitHub. Ręcznie: `pip install pip-audit && pip-audit -r backend/requirements.txt`.
+
+> Aktualizacja Keycloaka z 26.0 do 26.8 zmieniła domyślne dane logowania do wbudowanej bazy H2. Dlatego `docker-compose.yml` ustawia `KC_DB_USERNAME=sa` i `KC_DB_PASSWORD=password` dla wolumenu utworzonego przez starszą wersję. To dotyczy tylko bazy deweloperskiej w kontenerze.

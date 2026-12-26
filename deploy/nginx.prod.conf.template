@@ -1,0 +1,79 @@
+# BIOD-16: proxy produkcyjne – TLS dla aplikacji i Keycloaka (docker-compose.prod.yml).
+# Plik jest szablonem: obraz nginx podstawia ${APP_HOST}, ${AUTH_HOST}, ${ADMIN_ALLOW_CIDR}
+# (tylko zmienne środowiskowe; zmienne nginx z $ zostają bez zmian).
+# Certyfikaty: deploy/certs/fullchain.pem i deploy/certs/privkey.pem (np. Let's Encrypt).
+
+server_tokens off;
+client_max_body_size 64k;
+
+# Limity prób z jednego IP (jak w keycloak/nginx/nginx.conf – BIOD-03, BIOD-09)
+map $request_method $kc_post_ip {
+    POST    $binary_remote_addr;
+    default "";
+}
+limit_req_zone $kc_post_ip zone=kc_auth:10m rate=20r/m;
+limit_req_zone $kc_post_ip zone=kc_register:10m rate=1r/m;
+limit_req_status 429;
+
+ssl_certificate     /etc/nginx/certs/fullchain.pem;
+ssl_certificate_key /etc/nginx/certs/privkey.pem;
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_prefer_server_ciphers off;
+ssl_session_cache shared:TLS:10m;
+ssl_session_tickets off;
+
+proxy_http_version 1.1;
+proxy_set_header Host              $host;
+proxy_set_header X-Forwarded-For   $remote_addr;   # BIOD-17: bez dopisywania nagłówka klienta
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header X-Forwarded-Host  $host;
+proxy_set_header X-Forwarded-Port  443;
+proxy_buffer_size 16k;
+proxy_buffers 8 16k;
+
+# HTTP -> HTTPS
+server {
+    listen 8080 default_server;
+    return 301 https://$host$request_uri;
+}
+
+# Aplikacja (backend Flask na waitress)
+server {
+    listen 8443 ssl default_server;
+    http2 on;
+    server_name ${APP_HOST};
+
+    location / {
+        proxy_pass http://backend:8000;
+    }
+}
+
+# Keycloak
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${AUTH_HOST};
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    # BIOD-15: panel i API administratora oraz realm master tylko z sieci administracyjnej / VPN
+    location ~ ^/(admin|realms/master)(/|$) {
+        allow ${ADMIN_ALLOW_CIDR};
+        deny all;
+        proxy_pass http://keycloak:8080;
+    }
+
+    location ~ ^/realms/[^/]+/login-actions/registration {
+        limit_req zone=kc_auth burst=10 nodelay;
+        limit_req zone=kc_register burst=5 nodelay;
+        proxy_pass http://keycloak:8080;
+    }
+
+    location ~ ^/realms/[^/]+/login-actions/ {
+        limit_req zone=kc_auth burst=10 nodelay;
+        proxy_pass http://keycloak:8080;
+    }
+
+    location / {
+        proxy_pass http://keycloak:8080;
+    }
+}

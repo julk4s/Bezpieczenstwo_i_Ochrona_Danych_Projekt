@@ -10,7 +10,7 @@
   "duplicateEmailsAllowed": false,
   "resetPasswordAllowed": true,
   "rememberMe": false,
-  "verifyEmail": false,
+  "verifyEmail": true,
   "editUsernameAllowed": false,
   "loginTheme": "kns",
 
@@ -47,6 +47,9 @@
   "eventsExpiration": 2592000,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
+  "attributes": {
+    "adminEventsExpiration": "7776000"
+  },
 
   "clients": [
     {
@@ -67,7 +70,10 @@
       "rootUrl": "${APP_URL}",
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "${APP_URL}/auth/logged-out"
+        "post.logout.redirect.uris": "${APP_URL}/auth/logged-out",
+        "backchannel.logout.url": "${KNS_BACKCHANNEL_URL}",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
       }
     }
   ]

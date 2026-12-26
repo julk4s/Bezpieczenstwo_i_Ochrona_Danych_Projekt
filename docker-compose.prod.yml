@@ -1,0 +1,126 @@
+# BIOD-16: konfiguracja produkcyjna (zamiast docker-compose.yml, który służy do pracy lokalnej).
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# Różnice względem wersji deweloperskiej:
+#   * Keycloak w trybie `start` (produkcyjnym) z bazą PostgreSQL zamiast wbudowanej H2,
+#   * TLS na proxy nginx (certyfikaty w deploy/certs/), HTTP przekierowany na HTTPS, HSTS,
+#   * backend w kontenerze na serwerze WSGI waitress, APP_URL z https:// (ciasteczko Secure, HSTS),
+#   * prawdziwy serwer SMTP (KC_SMTP_*), brak Mailpita,
+#   * panel administratora tylko z adresów ADMIN_ALLOW_CIDR (BIOD-15),
+#   * jedyne opublikowane porty: 80 i 443 proxy; Keycloak, baza i backend tylko w sieci Dockera.
+# Wymagane zmienne: patrz sekcja „Produkcja” w .env.example.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    logging: *logging
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:?Ustaw KC_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    logging: *logging
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?Ustaw KC_DB_PASSWORD}
+      KC_HOSTNAME: https://${AUTH_HOST:?Ustaw AUTH_HOST}
+      KC_HTTP_ENABLED: "true"        # HTTP tylko w sieci Dockera; na zewnątrz TLS na proxy
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: kns-automation
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
+      KNS_CLIENT_SECRET: ${KNS_CLIENT_SECRET:?Ustaw KNS_CLIENT_SECRET}
+      APP_URL: https://${APP_HOST:?Ustaw APP_HOST}
+      KNS_BACKCHANNEL_URL: http://backend:8000/auth/backchannel-logout
+    volumes:
+      - ./keycloak/realm-kns.json:/opt/keycloak/data/import/realm-kns.json:ro
+      - ./keycloak/themes/kns:/opt/keycloak/themes/kns:ro
+      - ./keycloak/password-blacklists:/opt/keycloak/data/password-blacklists:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  keycloak-init:
+    image: quay.io/keycloak/keycloak:26.8.4
+    entrypoint: ["/bin/bash", "/opt/kns-init/configure.sh"]
+    environment:
+      KC_ADMIN_USER: ${KC_ADMIN_USER:?Ustaw KC_ADMIN_USER}
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?Ustaw KC_ADMIN_PASSWORD}
+      KC_AUTOMATION_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
+      KNS_BACKCHANNEL_URL: http://backend:8000/auth/backchannel-logout
+      KC_SMTP_HOST: ${KC_SMTP_HOST:?Ustaw KC_SMTP_HOST}
+      KC_SMTP_PORT: ${KC_SMTP_PORT:-587}
+      KC_SMTP_FROM: ${KC_SMTP_FROM:?Ustaw KC_SMTP_FROM}
+      KC_SMTP_USER: ${KC_SMTP_USER:-}
+      KC_SMTP_PASSWORD: ${KC_SMTP_PASSWORD:-}
+      KC_SMTP_STARTTLS: ${KC_SMTP_STARTTLS:-true}
+      KC_SMTP_SSL: ${KC_SMTP_SSL:-false}
+    volumes:
+      - ./keycloak/init:/opt/kns-init:ro
+    depends_on:
+      - keycloak
+    restart: "no"
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    logging: *logging
+    environment:
+      APP_URL: https://${APP_HOST:?Ustaw APP_HOST}
+      KEYCLOAK_URL: https://${AUTH_HOST:?Ustaw AUTH_HOST}
+      KEYCLOAK_ADMIN_URL: http://keycloak:8080   # API administratora tylko w sieci Dockera
+      KEYCLOAK_REALM: kierunek-na-studia
+      KNS_CLIENT_ID: kns-web
+      KNS_CLIENT_SECRET: ${KNS_CLIENT_SECRET:?Ustaw KNS_CLIENT_SECRET}
+      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?Ustaw FLASK_SECRET_KEY}
+      HOST: 0.0.0.0
+      PORT: "8000"
+      TRUSTED_PROXY: "*"    # port backendu nie jest opublikowany – ruch tylko przez proxy
+    volumes:
+      - backend-data:/app/backend/data
+    depends_on:
+      - keycloak
+    restart: unless-stopped
+
+  proxy:
+    image: nginx:1.30.9-alpine
+    logging: *logging
+    ports:
+      - "${HTTP_PORT:-80}:8080"
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      APP_HOST: ${APP_HOST:?Ustaw APP_HOST}
+      AUTH_HOST: ${AUTH_HOST:?Ustaw AUTH_HOST}
+      ADMIN_ALLOW_CIDR: ${ADMIN_ALLOW_CIDR:?Ustaw ADMIN_ALLOW_CIDR}
+    volumes:
+      - ./deploy/nginx.prod.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    depends_on:
+      - keycloak
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  backend-data:
