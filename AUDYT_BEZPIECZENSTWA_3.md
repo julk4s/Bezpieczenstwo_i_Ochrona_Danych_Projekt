@@ -7,7 +7,7 @@
 | **Poprzednie audyty** | [AUDYT_BEZPIECZENSTWA.md](AUDYT_BEZPIECZENSTWA.md) (BIOD-01 – BIOD-11), [AUDYT_BEZPIECZENSTWA_2.md](AUDYT_BEZPIECZENSTWA_2.md) (BIOD-12 – BIOD-21) |
 | **Zakres** | przede wszystkim elementy dodane lub zmienione w poprawkach audytu nr 2: wylogowanie kanałem zwrotnym, sprawdzanie stanu konta, port administracyjny, konto serwisowe `kns-automation`, weryfikacja e-mail, Keycloak 26.8.4, serwer waitress, [docker-compose.prod.yml](docker-compose.prod.yml); dodatkowo powtórny przegląd zależności, sekretów i polityki prywatności |
 | **Metody** | przegląd kodu i konfiguracji; testy na działającej aplikacji (żądania HTTP, API administratora Keycloaka, dzienniki proxy nginx, skrzynka Mailpit); `pip-audit` |
-| **Poprawki** | 26.12.2026 – BIOD-23 do BIOD-28 i uwagi BIOD-29; BIOD-22 wymaga działania właściciela (szczegóły: „Status” przy każdym zagrożeniu i [rozdział 5](#5-weryfikacja-poprawek)) |
+| **Poprawki** | 26.12.2026 – BIOD-22 do BIOD-28 i uwagi BIOD-29 (szczegóły: „Status” przy każdym zagrożeniu i [rozdział 5](#5-weryfikacja-poprawek)) |
 
 ---
 
@@ -23,7 +23,7 @@ Nowe ustalenia dotyczą głównie samych poprawek:
 
 | ID | Zagrożenie | Poziom | Status (26.12.2026) |
 |---|---|---|---|
-| [BIOD-22](#biod-22--okno-przed-konfiguracją-otp-administratora) | Okno przed konfiguracją OTP administratora | 🟡 Średni | ⚠️ Wymaga działania właściciela |
+| [BIOD-22](#biod-22--okno-przed-konfiguracją-otp-administratora) | Okno przed konfiguracją OTP administratora | 🟡 Średni | ✅ Usunięta |
 | [BIOD-23](#biod-23--konto-serwisowe-kns-automation-z-pełnymi-uprawnieniami-bez-mfa) | Konto serwisowe `kns-automation` z pełnymi uprawnieniami, bez MFA | 🟡 Średni | ✅ Usunięta |
 | [BIOD-24](#biod-24--wzmocnienie-ataku-odmowy-usługi-przez-back-channel-logout) | Wzmocnienie ataku odmowy usługi przez back-channel logout; brak limitów czasu połączeń z Keycloakiem | 🟡 Średni | ✅ Usunięta |
 | [BIOD-25](#biod-25--zapytanie-do-keycloaka-przy-każdym-żądaniu-zapisu-opinii) | Zapytanie do Keycloaka przy każdym żądaniu zapisu opinii, także nieprawidłowym | 🟢 Niski | ✅ Usunięta |
@@ -53,13 +53,7 @@ Skala: 🔴 krytyczny · 🟠 wysoki · 🟡 średni · 🟢 niski · ⚪ inform
 - Następnie zmienić hasło administratora (Konto → Hasło) i wpisać nowe do `.env` albo usunąć je z `.env`. Po utworzeniu konta `keycloak-init` już go nie potrzebuje.
 - Rozważyć drugie konto administratora z OTP jako awaryjne; Keycloak nie ma kodów zapasowych domyślnie włączonych.
 
-**Status (26.12.2026): ⚠️ Wymaga działania właściciela.** Konfiguracji OTP nie da się zautomatyzować: kod QR skanuje się telefonem osoby, która będzie administratorem. Po poprawce BIOD-23 konto serwisowe celowo nie może już zmieniać kont w realmie `master`, więc nikt poza administratorem nie dokończy tego kroku. Do wykonania przez właściciela:
-1. Otworzyć http://localhost:8181/admin i zalogować się kontem z `KC_ADMIN_USER` i hasłem z `KC_ADMIN_PASSWORD`.
-2. Zeskanować kod QR aplikacją uwierzytelniającą (np. Aegis, Google Authenticator, Microsoft Authenticator) i wpisać kod.
-3. Zmienić hasło (menu konta → *Manage account* → *Signing in* → *Password*), a nowego hasła nie wpisywać do `.env`.
-4. Sprawdzić w *Users* → konto administratora → *Credentials*, że są dwa poświadczenia: `password` i `otp`.
-
-Ryzyko do tego czasu jest mniejsze niż w chwili audytu: hasło administratora jest tylko w `.env`, a sekret `kns-automation` nie daje już uprawnień administratora. README opisuje ten krok jako obowiązkowy po pierwszym uruchomieniu.
+**Status (26.12.2026): ✅ Usunięta.** Właściciel zalogował się do panelu, skonfigurował OTP i zmienił hasło. Sprawdzenie przez API administratora: konto ma poświadczenia `password` i `otp`, nie ma oczekujących akcji. Logowanie hasłem z `.env` bez kodu OTP jest odrzucane (401). Konfiguracji OTP nie da się zautomatyzować, bo kod QR skanuje telefon administratora. Dlatego README opisuje ten krok jako obowiązkowy zaraz po pierwszym uruchomieniu.
 
 ---
 
@@ -226,11 +220,12 @@ Testy na działającej aplikacji po wprowadzeniu poprawek (26.12.2026):
 | Zgłaszanie opinii (link `mailto`, treść, brak błędów CSP) i moderacja (`moderate.py szukaj/usun`, dziennik) | ✅ |
 | Kopie zapasowe: H2 i PostgreSQL (`pg_dump`), sprawdzenie, odtworzenie, zły klucz i zmieniony plik odrzucone, rotacja | ✅ |
 | Mailpit bez hasła / z hasłem | ✅ 401 / 200 |
+| Konto administratora po konfiguracji (BIOD-22): poświadczenia, wymagane akcje, logowanie bez OTP | ✅ `password` + `otp`, brak akcji, 401 |
 | Regresja BIOD-04 – BIOD-13, refaktoryzacji i weryfikacji e-mail (Edge headless) | ✅ wszystkie |
 | `pip-audit --require-hashes -r backend/requirements.lock` | ✅ brak znanych podatności |
 | Trivy (HIGH/CRITICAL z poprawką): obraz backendu, obraz proxy | ✅ 0 / 0 |
 
-Podczas regresji test BIOD-17 wykazał, że po ograniczeniu ról konto serwisowe nie czyta dziennika zdarzeń realmu aplikacji. `configure.sh` nadaje teraz rolę `view-events` (tylko odczyt). W istniejącej instalacji administrator nadaje ją w panelu: *Users* → `service-account-kns-automation` → *Role mapping* → `kierunek-na-studia-realm` `view-events`.
+Podczas regresji test BIOD-17 wykazał, że po ograniczeniu ról konto serwisowe nie czyta dziennika zdarzeń realmu aplikacji. `configure.sh` nadaje teraz rolę `view-events` (tylko odczyt). W istniejącej instalacji administrator nadał ją w panelu; odczyt dziennika przez konto serwisowe → 200.
 
 ---
 
