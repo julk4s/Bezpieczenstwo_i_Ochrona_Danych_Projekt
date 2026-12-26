@@ -542,6 +542,19 @@ const formatDate = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("pl-PL");
 };
 
+// BIOD-21d (DSA art. 16): zgłoszenie opinii naruszającej prawo lub zasady – e-mail do administratora
+// z danymi, które jednoznacznie wskazują opinię (autor + uczelnia, kierunek, stopień).
+const REPORT_EMAIL = "aknsbiod@interia.pl";
+function reportLink(o) {
+  const body = [
+    "Zgłaszam opinię opublikowaną w serwisie Kierunek na Studia:",
+    `Autor: ${o.author}`, `Uczelnia: ${o.uni}`, `Kierunek: ${o.major} (${o.degree})`, `Data: ${formatDate(o.created_at)}`,
+    "", "Dlaczego treść narusza prawo lub zasady publikowania opinii:", "",
+    "Oświadczam w dobrej wierze, że informacje w zgłoszeniu są prawdziwe i kompletne.",
+  ].join("\n");
+  return `mailto:${REPORT_EMAIL}?subject=${encodeURIComponent("Zgłoszenie opinii")}&body=${encodeURIComponent(body)}`;
+}
+
 // Wspólny wygląd opinii (ranking i strona „Moje konto”). Wszystkie teksty kodowane przez html`...`.
 function opinionMarkup(o, { mine = false } = {}) {
   const rating = safeRating(o.rating);
@@ -552,7 +565,10 @@ function opinionMarkup(o, { mine = false } = {}) {
            <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Usuń
          </button>
        </div>`
-    : html`<p class="rank-meta">${o.author} · ${o.status} · ${formatDate(o.created_at)}</p>`;
+    : html`<div class="opinion-footer">
+         <p class="rank-meta">${o.author} · ${o.status} · ${formatDate(o.created_at)}</p>
+         <a class="link-btn opinion-report" href="${reportLink(o)}">Zgłoś</a>
+       </div>`;
   return html`<li class="rating-entry">
       <header>
         <div><strong>${o.uni}</strong><p class="rank-meta">${o.major} · ${o.degree} · ${o.city}</p></div>

@@ -13,7 +13,16 @@
 #  * BIOD-14: weryfikacja adresu e-mail przy rejestracji,
 #  * BIOD-13: wylogowanie kanałem zwrotnym (back-channel logout) dla klienta kns-web,
 #  * BIOD-20: czas przechowywania zdarzeń administracyjnych (90 dni),
-#  * BIOD-16: serwer SMTP z .env (gdy ustawiono KC_SMTP_HOST, np. na produkcji).
+#  * BIOD-16: serwer SMTP z .env (gdy ustawiono KC_SMTP_HOST, np. na produkcji),
+#  * BIOD-27: dziennik zdarzeń realmu master (logowania do panelu administratora),
+#  * BIOD-23: po pierwszej konfiguracji konto serwisowe traci rolę admin.
+#
+# Tryby pracy (BIOD-23):
+#  * PEŁNY – konto serwisowe ma jeszcze rolę admin (nowy wolumen albo migracja): realm master
+#    (polityka haseł, brute force, dziennik zdarzeń, stałe konto administratora z OTP) i realm
+#    aplikacji; na końcu konto serwisowe dostaje tylko uprawnienia do realmu aplikacji,
+#  * OGRANICZONY – każde kolejne uruchomienie: tylko realm aplikacji. Zmiany w realmie master
+#    wprowadza administrator w panelu (http://localhost:8181/admin, z OTP).
 #
 # Hashowanie haseł: hasła wpisuje się wyłącznie na stronach Keycloaka – ani przeglądarka
 # (scrypt.js), ani backend (app.py) ich nie widzą. Keycloak 26 zapisuje w bazie tylko skrót
@@ -34,7 +43,7 @@ SERVER=http://keycloak:8080
 login_client() {
   $K config credentials --server "$SERVER" --realm master \
     --client kns-automation --secret "$KC_AUTOMATION_SECRET" >/dev/null 2>&1 &&
-    $K get realms/master --fields realm >/dev/null 2>&1   # token działa w API administratora
+    $K get realms/kierunek-na-studia --fields realm >/dev/null 2>&1   # token działa w API administratora
 }
 # Keycloak >= 26.8.2: token konta serwisowego musi mieć scope kc-admin-api (audience API
 # administratora), inaczej API administratora odpowiada 401.
@@ -82,6 +91,15 @@ if [ "$LOGGED_IN" = user ]; then
   login_client
 fi
 
+SA=service-account-kns-automation
+if [ "$LOGGED_IN" = user ] ||
+   $K get-roles -r master --uusername "$SA" --effective --fields name --format csv --noquotes 2>/dev/null | grep -qx admin; then
+  MODE=full
+else
+  MODE=limited
+fi
+echo "Tryb: $MODE"
+
 POLICY="length(12) and maxLength(128) and notUsername and notEmail and passwordHistory(3) and passwordBlacklist(kns-common-passwords.txt)"
 BRUTE_FORCE=(
   -s bruteForceProtected=true
@@ -94,7 +112,9 @@ BRUTE_FORCE=(
   -s maxDeltaTimeSeconds=43200
 )
 
-for REALM in kierunek-na-studia master; do
+REALMS=(kierunek-na-studia)
+[ "$MODE" = full ] && REALMS+=(master)
+for REALM in "${REALMS[@]}"; do
   $K update "realms/$REALM" -s "passwordPolicy=$POLICY" "${BRUTE_FORCE[@]}"
   echo "Realm $REALM: polityka haseł i ochrona przed brute force ustawione."
 done
@@ -147,6 +167,17 @@ if [ -n "${KC_SMTP_HOST:-}" ]; then
   echo "Realm $APP_REALM: serwer SMTP $KC_SMTP_HOST."
 fi
 
+if [ "$MODE" = limited ]; then
+  echo "Realm master: bez zmian (tryb ograniczony – konto serwisowe nie ma uprawnień do realmu master)."
+  exit 0
+fi
+
+# BIOD-27: dziennik zdarzeń realmu master – logowania do panelu administratora (także nieudane),
+# konfiguracja OTP, zmiany wprowadzane przez administratorów; przechowywany 90 dni.
+$K update realms/master -s eventsEnabled=true -s eventsExpiration=7776000 \
+  -s adminEventsEnabled=true -s adminEventsDetailsEnabled=false -s 'attributes.adminEventsExpiration=7776000'
+echo "Realm master: dziennik zdarzeń włączony (90 dni)."
+
 # BIOD-15: stałe konto administratora o nazwie z KC_ADMIN_USER (nie domyślne „admin”)
 # z wymaganym OTP (aplikacja uwierzytelniająca w telefonie). Przy pierwszym logowaniu do
 # panelu Keycloak każe zeskanować kod QR; od tego momentu logowanie wymaga hasła i kodu.
@@ -172,3 +203,15 @@ while IFS=, read -r TMP_ID TMP_NAME; do
     echo "Realm master: usunięto tymczasowe konto administratora $TMP_NAME."
   fi
 done
+
+# BIOD-23: konto serwisowe traci rolę admin. Zostają mu tylko uprawnienia potrzebne w trybie
+# ograniczonym: zarządzanie realmem aplikacji (konfiguracja, usuwanie niepotwierdzonych kont
+# – BIOD-28), odczyt dziennika zdarzeń realmu aplikacji i odczyt kont realmu master. Nie może
+# zmienić realmu master ani kont administratorów, więc wyciek KC_AUTOMATION_SECRET nie daje już przejęcia panelu.
+$K add-roles -r master --uusername "$SA" --cclientid kierunek-na-studia-realm \
+  --rolename manage-realm --rolename manage-users --rolename manage-clients \
+  --rolename view-realm --rolename view-users --rolename view-clients --rolename view-events \
+  --rolename query-users --rolename query-clients --rolename query-groups
+$K add-roles -r master --uusername "$SA" --cclientid master-realm --rolename view-users --rolename query-users
+$K remove-roles -r master --uusername "$SA" --rolename admin
+echo "Realm master: konto serwisowe kns-automation ograniczone do realmu aplikacji (bez roli admin)."

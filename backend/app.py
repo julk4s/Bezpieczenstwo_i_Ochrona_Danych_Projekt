@@ -27,8 +27,8 @@ import requests
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
+from joserfc import jws
 from joserfc import jwt as jose_jwt
-from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 from werkzeug.security import safe_join
@@ -73,7 +73,9 @@ SESSION_ABSOLUTE_TIMEOUT = 8 * 3600   # maks. 8 h od zalogowania
 app = Flask(__name__, static_folder=None)
 app.config.update(
     SECRET_KEY=os.environ.get("FLASK_SECRET_KEY") or secrets.token_urlsafe(32),
-    SESSION_COOKIE_NAME="kns_session",
+    # BIOD-21b: przy HTTPS prefiks __Host- – przeglądarka przyjmie ciasteczko tylko z flagą Secure,
+    # Path=/ i bez Domain (subdomena nie może go nadpisać ani podrzucić).
+    SESSION_COOKIE_NAME="__Host-kns_session" if USE_HTTPS else "kns_session",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",  # Lax (nie Strict): ciasteczko musi wrócić z przekierowaniem z Keycloaka
     SESSION_COOKIE_SECURE=USE_HTTPS,
@@ -86,7 +88,9 @@ oauth.register(
     client_id=CLIENT_ID,
     client_secret=CLIENT_SECRET,
     server_metadata_url=f"{ISSUER}/.well-known/openid-configuration",
-    client_kwargs={"scope": "openid profile email", "code_challenge_method": "S256"},
+    # BIOD-24: limit czasu każdego połączenia z Keycloakiem (metadane, klucze, wymiana kodu) –
+    # bez niego zawieszony Keycloak blokowałby wątki serwera bez końca.
+    client_kwargs={"scope": "openid profile email", "code_challenge_method": "S256", "default_timeout": 5},
 )
 
 
@@ -409,15 +413,36 @@ LOGOUT_TOKEN_CLAIMS = jose_jwt.JWTClaimsRegistry(
 )
 
 
+JWKS_REFRESH_INTERVAL = 60
+_jwks_lock = threading.Lock()
+_jwks_refreshed_at = 0.0
+
+
+def logout_token_keys(kid: str | None) -> KeySet:
+    """Klucze realmu z pamięci. BIOD-24: ponowne pobranie z Keycloaka tylko wtedy, gdy token
+    wskazuje nieznany `kid` (Keycloak zmienił klucze), i nie częściej niż raz na 60 s – inaczej
+    każdy błędny token z internetu wymuszałby zapytanie do Keycloaka."""
+    global _jwks_refreshed_at
+    jwks = oauth.keycloak.fetch_jwk_set()
+    if kid and not any(k.get("kid") == kid for k in jwks.get("keys", [])):
+        with _jwks_lock:
+            refresh = time.time() - _jwks_refreshed_at >= JWKS_REFRESH_INTERVAL
+            if refresh:
+                _jwks_refreshed_at = time.time()
+        if refresh:
+            jwks = oauth.keycloak.fetch_jwk_set(force=True)
+    return KeySet.import_key_set(jwks)
+
+
 def verify_logout_token(raw: str) -> dict:
     """Podpis (klucze realmu z JWKS, tylko RS256), iss, aud, iat/exp, zdarzenie
     backchannel-logout, brak nonce, obecne sub lub sid – wymagania specyfikacji, pkt 2.6."""
-    registry = JWSRegistry(algorithms=["RS256"])
-    try:
-        token = jose_jwt.decode(raw, KeySet.import_key_set(oauth.keycloak.fetch_jwk_set()), registry=registry)
-    except JoseError:
-        # Keycloak mógł zmienić klucze – jedna próba z odświeżonym JWKS
-        token = jose_jwt.decode(raw, KeySet.import_key_set(oauth.keycloak.fetch_jwk_set(force=True)), registry=registry)
+    if not raw or len(raw) > 8192:
+        raise ValueError("brak lub zbyt długi logout token")
+    header = jws.extract_compact(raw.encode("ascii")).protected  # błędny format -> wyjątek, bez zapytań do Keycloaka
+    if header.get("alg") != "RS256":
+        raise ValueError("niedozwolony algorytm")
+    token = jose_jwt.decode(raw, logout_token_keys(header.get("kid")), registry=JWSRegistry(algorithms=["RS256"]))
     claims = token.claims
     LOGOUT_TOKEN_CLAIMS.validate(claims)
     if not isinstance(claims.get("events"), dict) or BACKCHANNEL_EVENT not in claims["events"]:
@@ -503,6 +528,9 @@ def require_user() -> dict | None:
     return entry if entry and entry.get("sub") else None
 
 
+ACCOUNT_CHECK_CACHE = 30
+
+
 def require_active_user():
     """BIOD-13: przed zapisem (dodanie/usunięcie opinii) sprawdza w Keycloaku, czy konto nadal
     istnieje i nie jest zablokowane. Zwraca (sesja, None) albo (None, odpowiedź z błędem).
@@ -510,6 +538,11 @@ def require_active_user():
     entry = require_user()
     if entry is None:
         return None, api_error(401, "Zaloguj się ponownie.")
+    # BIOD-25: wynik „konto aktywne” jest pamiętany w sesji przez 30 s, żeby seria żądań (także
+    # błędnych) nie generowała zapytań do Keycloaka. Wylogowanie i zablokowanie z wylogowaniem
+    # działają od razu (back-channel logout); samo zablokowanie – najpóźniej po 30 s.
+    if time.time() - entry.get("active_checked_at", 0) < ACCOUNT_CHECK_CACHE:
+        return entry, None
     try:
         status = kc_users.status(entry["sub"])
     except Exception as exc:
@@ -519,6 +552,7 @@ def require_active_user():
         apply_account_status(entry["sub"], status)
         session.clear()
         return None, api_error(401, "Twoja sesja wygasła. Zaloguj się ponownie.")
+    entry["active_checked_at"] = time.time()
     return entry, None
 
 

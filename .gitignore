@@ -20,3 +20,6 @@ Thumbs.db
 
 # Certyfikaty TLS konfiguracji produkcyjnej (klucz prywatny!)
 deploy/certs/
+
+# Kopie zapasowe (zaszyfrowane, ale nie do repozytorium)
+backups/

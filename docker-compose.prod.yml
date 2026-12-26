@@ -81,6 +81,21 @@ services:
       - keycloak
     restart: "no"
 
+  # BIOD-28: co 6 h usuwa konta bez potwierdzonego adresu e-mail i bez hasła, starsze niż 7 dni
+  keycloak-cleanup:
+    image: quay.io/keycloak/keycloak:26.8.4
+    logging: *logging
+    entrypoint: ["/bin/bash", "/opt/kns-init/cleanup-unverified.sh"]
+    environment:
+      KC_AUTOMATION_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
+      UNVERIFIED_MAX_DAYS: "7"
+      CLEANUP_INTERVAL: "21600"
+    volumes:
+      - ./keycloak/init:/opt/kns-init:ro
+    depends_on:
+      - keycloak
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -104,7 +119,9 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: nginx:1.30.9-alpine
+    build:
+      context: deploy
+      dockerfile: proxy.Dockerfile   # nginx:1.30.9-alpine + aktualizacje pakietów (BIOD-29b)
     logging: *logging
     ports:
       - "${HTTP_PORT:-80}:8080"

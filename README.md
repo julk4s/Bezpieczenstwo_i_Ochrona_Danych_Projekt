@@ -37,13 +37,18 @@ Klauzula informacyjna i zasady publikowania opinii są w `polityka-prywatnosci.h
 
 ### Rejestracja i sesje
 - Rejestracja wymaga potwierdzenia adresu e-mail. Formularz pyta tylko o nazwę użytkownika i e-mail, a hasło ustawia się po kliknięciu linku z wiadomości. Dzięki temu nikt nie założy konta z hasłem na cudzy adres (BIOD-14).
-- Gdy sesja kończy się w Keycloaku (wylogowanie z innego urządzenia, „wyloguj sesje” u administratora, zmiana hasła), Keycloak wywołuje `POST /auth/backchannel-logout` i backend kończy sesję w aplikacji. Przed dodaniem lub usunięciem opinii backend sprawdza, czy konto nie zostało zablokowane (BIOD-13).
+- Gdy sesja kończy się w Keycloaku (wylogowanie z innego urządzenia, „wyloguj sesje” u administratora, zmiana hasła), Keycloak wywołuje `POST /auth/backchannel-logout` i backend kończy sesję w aplikacji. Przed zapisem lub usunięciem opinii backend sprawdza, czy konto nie zostało zablokowane (BIOD-13). Wynik pamięta przez 30 s, a sprawdza go dopiero po walidacji danych (BIOD-25).
+- Konta, które przez 7 dni nie potwierdziły adresu e-mail i nie mają hasła, usuwa usługa `keycloak-cleanup` (co 6 godzin, BIOD-28).
 
 ### Panel administratora
-Panel Keycloaka jest pod osobnym adresem **http://localhost:8181/admin**. Pod adresem publicznym (8180) ścieżki `/admin` i `/realms/master` zwracają 404 (BIOD-15). Konto administratora ma nazwę z `KC_ADMIN_USER` i hasło z `KC_ADMIN_PASSWORD`. Przy pierwszym logowaniu Keycloak każe skonfigurować kod jednorazowy (OTP) w aplikacji uwierzytelniającej w telefonie. `keycloak-init` loguje się osobnym kontem serwisowym `kns-automation` (`KC_AUTOMATION_SECRET`).
+Panel Keycloaka jest pod osobnym adresem **http://localhost:8181/admin**. Pod adresem publicznym (8180) ścieżki `/admin` i `/realms/master` zwracają 404 (BIOD-15). Konto administratora ma nazwę z `KC_ADMIN_USER` i hasło z `KC_ADMIN_PASSWORD`. Przy pierwszym logowaniu Keycloak każe skonfigurować kod jednorazowy (OTP) w aplikacji uwierzytelniającej w telefonie. **Zrób to od razu po pierwszym uruchomieniu, a potem zmień hasło** (Account → Signing in), bo do konfiguracji OTP wystarczy samo hasło z `.env` (BIOD-22).
+
+Na porcie 8181 działa tylko panel (`/admin`, `/realms/master`, `/resources`) i punkt tokenów realmu aplikacji dla backendu. Rejestracja, logowanie i konsola konta realmu aplikacji są tam niedostępne (404) i działają tylko pod adresem publicznym z limitami (BIOD-26). Logowania do panelu i czynności administratorów trafiają do dziennika zdarzeń realmu `master` (90 dni, BIOD-27).
+
+`keycloak-init` i `keycloak-cleanup` logują się kontem serwisowym `kns-automation` (`KC_AUTOMATION_SECRET`). Przy pierwszym uruchomieniu (tryb pełny) konto zakłada administratora, a na końcu **samo odbiera sobie rolę `admin`**. Później (tryb ograniczony) może zarządzać tylko realmem aplikacji i czytać konta realmu `master`, więc wyciek sekretu nie daje przejęcia panelu (BIOD-23). Zmiany w realmie `master` (np. polityka haseł) wprowadza się w panelu albo uruchamiając `keycloak-init` z kontem administratora.
 
 ### Odzyskiwanie hasła
-Na stronie logowania Keycloak jest link **„Nie pamiętasz hasła?”**. Po podaniu loginu lub e-maila Keycloak wysyła wiadomość z jednorazowym linkiem do ustawienia nowego hasła. Lokalnie wiadomości nie wychodzą do internetu: przechwytuje je **Mailpit**, a skrzynka jest pod adresem http://localhost:8025. Na produkcji trzeba w realmie ustawić prawdziwy serwer SMTP (Realm settings → Email).
+Na stronie logowania Keycloak jest link **„Nie pamiętasz hasła?”**. Po podaniu loginu lub e-maila Keycloak wysyła wiadomość z jednorazowym linkiem do ustawienia nowego hasła. Lokalnie wiadomości nie wychodzą do internetu: przechwytuje je **Mailpit**, a skrzynka jest pod adresem http://localhost:8025 (login `kns`, hasło `MAILPIT_PASSWORD` z `.env`). Na produkcji trzeba w realmie ustawić prawdziwy serwer SMTP (Realm settings → Email).
 
 ## Uruchomienie
 
@@ -62,7 +67,7 @@ Wymagania: **Docker Desktop** i **Python 3.10+**.
    ```
    python -m venv .venv
    .venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
-   pip install -r backend/requirements.txt
+   pip install --require-hashes -r backend/requirements.lock
    python backend/app.py
    ```
    Backend działa na serwerze WSGI **waitress**.
@@ -85,7 +90,33 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 ```
 Zmienne opisuje sekcja „Produkcja” w `.env.example`. Jeśli działa więcej niż jedna instancja backendu, sesje trzeba przenieść do Redisa.
 
+### Kopie zapasowe
+`deploy/backup.py` tworzy zaszyfrowaną (Fernet) kopię bazy opinii i bazy Keycloaka z sumami SHA-256 w manifeście:
+```
+python deploy/backup.py klucz                                  # raz: wygeneruj BACKUP_KEY i zapisz poza serwerem
+python deploy/backup.py kopia --kc-volume <projekt>_keycloak-db # lokalnie (H2)
+python deploy/backup.py kopia --pg-container <kontener-postgres> # produkcja (pg_dump)
+python deploy/backup.py sprawdz backups/kns-RRRRMMDD-GGMMSS.kns
+python deploy/backup.py odtworz backups/kns-RRRRMMDD-GGMMSS.kns katalog-docelowy
+```
+Klucz jest w zmiennej `BACKUP_KEY`. Kopie trafiają do `backups/` (w `.gitignore`), domyślnie zostaje 14 najnowszych (`--zachowaj`). Uruchamiaj raz dziennie (cron / Harmonogram zadań), żeby zgadzało się z okresem 14 dni z polityki prywatności. Kopia H2 wymaga krótkiego zatrzymania Keycloaka albo jest kopią „na gorąco” – do produkcji służy PostgreSQL.
+
+### Moderacja opinii
+Link „Zgłoś” pod opinią otwiera e-mail do administratora. Opinię naruszającą zasady usuwa się skryptem, który zapisuje powód w `backend/data/moderacja.log`:
+```
+python backend/moderate.py szukaj <nazwa-autora>
+python backend/moderate.py usun <id> "powód usunięcia"
+```
+
 ### Aktualizacje zależności
-Dependabot (`.github/dependabot.yml`) co tydzień sprawdza biblioteki Pythona, obrazy Docker i akcje GitHub. Ręcznie: `pip install pip-audit && pip-audit -r backend/requirements.txt`.
+Dependabot (`.github/dependabot.yml`) co tydzień sprawdza biblioteki Pythona, obrazy Docker i akcje GitHub. Workflow `.github/workflows/security.yml` (każdy push i co tydzień) uruchamia `pip-audit` oraz skan Trivy obrazów backendu i proxy (błąd przy podatności HIGH/CRITICAL z dostępną poprawką) i obrazów zewnętrznych (tylko raport).
+
+Zależności Pythona instaluje się z `backend/requirements.lock`, który przypina wersje i skróty SHA-256 wszystkich pakietów. Po zmianie `backend/requirements.txt` wygeneruj go ponownie:
+```
+pip install pip-tools
+pip-compile --generate-hashes --no-emit-index-url --strip-extras --output-file=backend/requirements.lock backend/requirements.txt
+pip-audit --require-hashes -r backend/requirements.lock
+```
+Obraz bazowy w `backend/Dockerfile` jest przypięty skrótem (`python:3.13-slim@sha256:…`); Dependabot aktualizuje go razem ze skrótem.
 
 > Aktualizacja Keycloaka z 26.0 do 26.8 zmieniła domyślne dane logowania do wbudowanej bazy H2. Dlatego `docker-compose.yml` ustawia `KC_DB_USERNAME=sa` i `KC_DB_PASSWORD=password` dla wolumenu utworzonego przez starszą wersję. To dotyczy tylko bazy deweloperskiej w kontenerze.

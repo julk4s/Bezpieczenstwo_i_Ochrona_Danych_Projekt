@@ -1,7 +1,7 @@
 # Serwer tożsamości Keycloak + testowa skrzynka pocztowa dla aplikacji „Kierunek na Studia”.
 # Uruchomienie:  docker compose up -d     (wymaga pliku .env – wzór w .env.example)
 # Panel administratora Keycloak: http://localhost:8181/admin  (osobny port, tylko z tego komputera)
-# Skrzynka z e-mailami (np. reset hasła): http://localhost:8025
+# Skrzynka z e-mailami (np. reset hasła): http://localhost:8025  (login kns, hasło MAILPIT_PASSWORD z .env)
 #
 # Ruch do Keycloaka idzie przez nginx (usługa keycloak-proxy), który ogranicza liczbę
 # prób logowania z jednego adresu IP. Sam Keycloak nie jest dostępny z zewnątrz.
@@ -82,11 +82,29 @@ services:
       - keycloak
     restart: "no"
 
+  # BIOD-28: co 6 h usuwa konta bez potwierdzonego adresu e-mail i bez hasła, starsze niż 7 dni
+  keycloak-cleanup:
+    image: quay.io/keycloak/keycloak:26.8.4
+    logging: *logging
+    entrypoint: ["/bin/bash", "/opt/kns-init/cleanup-unverified.sh"]
+    environment:
+      KC_AUTOMATION_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
+      UNVERIFIED_MAX_DAYS: "7"
+      CLEANUP_INTERVAL: "21600"
+    volumes:
+      - ./keycloak/init:/opt/kns-init:ro
+    depends_on:
+      - keycloak
+    restart: unless-stopped
+
   # Lokalny serwer SMTP, który przechwytuje wszystkie wiadomości (nic nie wychodzi do internetu).
   # Na produkcji zastąp go prawdziwym serwerem SMTP w ustawieniach realmu (Realm settings → Email).
   mailpit:
     image: axllent/mailpit:v1.35.1
     logging: *logging
+    environment:
+      # BIOD-21e: skrzynka (z linkami resetu hasła) i jej API tylko po podaniu hasła
+      MP_UI_AUTH: "kns:${MAILPIT_PASSWORD:?Ustaw MAILPIT_PASSWORD w pliku .env}"
     ports:
       - "127.0.0.1:8025:8025"   # interfejs WWW skrzynki
     # port SMTP 1025 dostępny tylko w sieci Dockera (dla Keycloaka)

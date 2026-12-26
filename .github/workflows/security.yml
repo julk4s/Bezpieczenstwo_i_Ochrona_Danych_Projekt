@@ -1,0 +1,44 @@
+# BIOD-29b: automatyczne skany bezpieczeństwa – przy każdym pushu / pull requeście i co tydzień
+# (nowe podatności pojawiają się także w niezmienionych wersjach).
+name: Skan bezpieczeństwa
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Zależności Pythona (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit --require-hashes -r backend/requirements.lock
+
+  images:
+    name: Obrazy Docker (Trivy)
+    runs-on: ubuntu-latest
+    env:
+      TRIVY: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # Własne obrazy – błąd przy podatności z dostępną poprawką
+      - run: docker build -t kns-backend -f backend/Dockerfile .
+      - run: docker build -t kns-proxy -f deploy/proxy.Dockerfile deploy
+      - run: $TRIVY --exit-code 1 kns-backend
+      - run: $TRIVY --exit-code 1 kns-proxy
+      # Obrazy zewnętrzne – raport (poprawkę wydaje ich autor; Dependabot proponuje nowe wersje)
+      - run: |
+          for img in quay.io/keycloak/keycloak:26.8.4 postgres:17.12-alpine nginx:1.30.9-alpine axllent/mailpit:v1.35.1; do
+            $TRIVY --exit-code 0 "$img"
+          done

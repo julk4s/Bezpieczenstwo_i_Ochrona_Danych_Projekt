@@ -769,6 +769,7 @@ p.success[hidden] { display: none; }
 .stars-static { color: #d97706; font-size: 18px; letter-spacing: 1px; white-space: nowrap; line-height: 1; }
 .opinion-text { white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 8px; }
 .opinion-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.opinion-report { font-size: calc(12px * var(--text-scale)); font-weight: 500; }
 .btn-danger { color: var(--danger); }
 .btn-danger:hover { background: #fef2f2; border-color: #fecaca; }
 
