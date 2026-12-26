@@ -54,7 +54,7 @@ services:
 
   # nginx: limit prób logowania/rejestracji/resetu hasła z jednego IP (keycloak/nginx/nginx.conf)
   keycloak-proxy:
-    image: nginx:1.30.9-alpine
+    image: nginx:1.31.0-alpine
     logging: *logging
     ports:
       # Port dostępny tylko z tego komputera (nie z całej sieci lokalnej)
