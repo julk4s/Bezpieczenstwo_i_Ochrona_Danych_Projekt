@@ -7,6 +7,7 @@
 | **Poprzednie audyty** | [AUDYT_BEZPIECZENSTWA.md](AUDYT_BEZPIECZENSTWA.md) (BIOD-01 – BIOD-11), [AUDYT_BEZPIECZENSTWA_2.md](AUDYT_BEZPIECZENSTWA_2.md) (BIOD-12 – BIOD-21), [AUDYT_BEZPIECZENSTWA_3.md](AUDYT_BEZPIECZENSTWA_3.md) (BIOD-22 – BIOD-29) |
 | **Zakres** | elementy dodane w poprawkach audytu nr 3: kopie zapasowe ([deploy/backup.py](deploy/backup.py)), moderacja ([backend/moderate.py](backend/moderate.py)), usuwanie niepotwierdzonych kont ([cleanup-unverified.sh](keycloak/init/cleanup-unverified.sh)), workflow CI ([security.yml](.github/workflows/security.yml)), ograniczenia portu administracyjnego; dodatkowo powtórny przegląd klientów realmu Keycloak, sesji aplikacji, konfiguracji produkcyjnej, sekretów i polityki prywatności |
 | **Metody** | przegląd kodu i konfiguracji; testy na działającej aplikacji (żądania HTTP, API administratora Keycloaka, dzienniki proxy); Trivy 0.77.0; wyniki GitHub Actions; przegląd historii git pod kątem sekretów |
+| **Poprawki** | 27.12.2026 – BIOD-30 do BIOD-34, BIOD-36 i uwagi BIOD-37a–c (szczegóły: „Status” przy każdym zagrożeniu i [rozdział 5](#5-weryfikacja-poprawek)); BIOD-35 – ryzyko zaakceptowane |
 
 ---
 
@@ -20,16 +21,16 @@ Najważniejsze nowe ustalenia:
 2. **Skan bezpieczeństwa w CI kończy się błędem od pierwszego uruchomienia.** Obraz backendu zawiera `pip` z podatnymi bibliotekami. Do tego Dependabot proponuje aktualizacje do nowych wersji głównych. Po połączeniu jednej z nich (PostgreSQL 19) produkcyjny Keycloak nie odczyta swojej bazy.
 3. **Kopia zapasowa na produkcji pominęłaby bazę opinii.** Skrypt szuka bazy na dysku serwera, a na produkcji jest ona w wolumenie Dockera.
 
-| ID | Zagrożenie | Poziom |
-|---|---|---|
-| [BIOD-30](#biod-30--zgadywanie-haseł-przez-punkt-tokenów-z-pominięciem-limitu-prób) | Zgadywanie haseł przez punkt tokenów (`admin-cli`) z pominięciem limitu prób; tokeny offline na 30 dni | 🟡 Średni |
-| [BIOD-31](#biod-31--skan-ci-stale-czerwony-i-niebezpieczne-propozycje-dependabota) | Skan CI stale czerwony; niebezpieczne propozycje Dependabota; luki w automatycznych aktualizacjach | 🟡 Średni |
-| [BIOD-32](#biod-32--kopia-zapasowa-na-produkcji-pomija-bazę-opinii) | Kopia zapasowa na produkcji pomija bazę opinii; brak harmonogramu kopii | 🟢 Niski |
-| [BIOD-33](#biod-33--klucz-kopii-zapasowych-musi-być-na-serwerze) | Klucz kopii zapasowych musi być na serwerze; odtwarzanie ufa nazwom plików z archiwum | 🟢 Niski |
-| [BIOD-34](#biod-34--brak-limitu-sesji-aplikacji-na-konto) | Brak limitu sesji aplikacji na konto | 🟢 Niski |
-| [BIOD-35](#biod-35--sekrety-i-dane-w-folderze-synchronizowanym-z-onedrive) | Sekrety i dane w folderze synchronizowanym z OneDrive | 🟢 Niski |
-| [BIOD-36](#biod-36--luki-w-polityce-prywatności-i-procesie-moderacji) | Luki w polityce prywatności i procesie moderacji | 🟢 Niski |
-| [BIOD-37](#biod-37--uwagi-informacyjne) | Uwagi informacyjne | ⚪ Informacyjny |
+| ID | Zagrożenie | Poziom | Status (27.12.2026) |
+|---|---|---|---|
+| [BIOD-30](#biod-30--zgadywanie-haseł-przez-punkt-tokenów-z-pominięciem-limitu-prób) | Zgadywanie haseł przez punkt tokenów (`admin-cli`) z pominięciem limitu prób; tokeny offline na 30 dni | 🟡 Średni | ✅ Usunięta |
+| [BIOD-31](#biod-31--skan-ci-stale-czerwony-i-niebezpieczne-propozycje-dependabota) | Skan CI stale czerwony; niebezpieczne propozycje Dependabota; luki w automatycznych aktualizacjach | 🟡 Średni | ✅ Usunięta (PR Dependabota #1 – #3 do zamknięcia na GitHubie) |
+| [BIOD-32](#biod-32--kopia-zapasowa-na-produkcji-pomija-bazę-opinii) | Kopia zapasowa na produkcji pomija bazę opinii; brak harmonogramu kopii | 🟢 Niski | ✅ Usunięta |
+| [BIOD-33](#biod-33--klucz-kopii-zapasowych-musi-być-na-serwerze) | Klucz kopii zapasowych musi być na serwerze; odtwarzanie ufa nazwom plików z archiwum | 🟢 Niski | ✅ Usunięta |
+| [BIOD-34](#biod-34--brak-limitu-sesji-aplikacji-na-konto) | Brak limitu sesji aplikacji na konto | 🟢 Niski | ✅ Usunięta |
+| [BIOD-35](#biod-35--sekrety-i-dane-w-folderze-synchronizowanym-z-onedrive) | Sekrety i dane w folderze synchronizowanym z OneDrive | 🟢 Niski | ⚠️ Ryzyko zaakceptowane (środowisko deweloperskie) |
+| [BIOD-36](#biod-36--luki-w-polityce-prywatności-i-procesie-moderacji) | Luki w polityce prywatności i procesie moderacji | 🟢 Niski | ✅ Usunięta |
+| [BIOD-37](#biod-37--uwagi-informacyjne) | Uwagi informacyjne | ⚪ Informacyjny | ✅ a, b, c; d, e – zaakceptowane |
 
 Skala: 🔴 krytyczny · 🟠 wysoki · 🟡 średni · 🟢 niski · ⚪ informacyjny. Poziom uwzględnia obecne wdrożenie lokalne (porty tylko z `localhost`) i skutki po publikacji.
 
@@ -57,6 +58,11 @@ Token offline pozwala korzystać z konta Keycloaka (konsola konta, API konta) pr
 - Usunąć rolę `offline_access` z ról domyślnych realmu (`default-roles-kierunek-na-studia`), bo aplikacja nie używa tokenów offline.
 - Nie dodawać ogólnego limitu na `/protocol/openid-connect/token` na proxy. Backend wymienia tam kod na tokeny ze swojego adresu IP, więc limit z jednego IP objąłby wszystkich użytkowników naraz.
 
+**Status (27.12.2026): ✅ Usunięta.**
+- [configure.sh](keycloak/init/configure.sh) przy każdym uruchomieniu wyłącza `directAccessGrantsEnabled` we **wszystkich** klientach realmu aplikacji, które go mają (dziś: `admin-cli`). Usuwa też `offline_access` z ról domyślnych realmu. Na działającej instalacji zmiany wprowadził `keycloak-init`. Drugie uruchomienie nie ma już nic do zmiany.
+- Test: żaden klient realmu nie ma *direct grant*. **Poprawne** hasło przez `/token` z `client_id=admin-cli` → 400 (`unauthorized_client`), bez tokenu. Nowe konto nie ma roli `offline_access`.
+- Limitu na `/token` w proxy nie dodano (powód w rekomendacji). Hasło można teraz sprawdzić tylko w formularzu logowania z limitem z BIOD-03.
+
 ---
 
 ### BIOD-31 – Skan CI stale czerwony i niebezpieczne propozycje Dependabota
@@ -81,6 +87,13 @@ Token offline pozwala korzystać z konta Keycloaka (konsola konta, API konta) pr
 - Zmienić nazwy plików na układ `pip-compile`, który Dependabot rozpoznaje: `requirements.in` (wersje bezpośrednie) i `requirements.txt` (plik ze skrótami). Dodać wpis `docker` dla `/deploy`.
 - Przypiąć akcje pełnym skrótem commita (Dependabot aktualizuje też takie przypięcia), a obraz Trivy skrótem `@sha256:`.
 
+**Status (27.12.2026): ✅ Usunięta.**
+- [backend/Dockerfile](backend/Dockerfile): w tym samym kroku `RUN` po instalacji zależności są `pip uninstall -y pip` i usunięcie `ensurepip`. Trivy (HIGH/CRITICAL z poprawką) na nowo zbudowanym obrazie backendu: **0**, a na obrazie proxy: **0**. Aplikacja działa bez `pip`, bo importy i serwer działają.
+- [dependabot.yml](.github/dependabot.yml): `ignore` dla `version-update:semver-major` we wszystkich wpisach Docker. Dla `python` i `nginx` dodatkowo `semver-minor`, bo 3.13 → 3.15 to w numeracji zmiana „minor”, a 1.31 to gałąź rozwojowa nginx. Nowy wpis `docker` dla `/deploy`.
+- Pliki zależności: `backend/requirements.in` (wersje bezpośrednie) i `backend/requirements.txt` (`pip-compile` ze skrótami), czyli układ, który Dependabot rozpoznaje. Dockerfile, CI i README instalują z `requirements.txt`.
+- [security.yml](.github/workflows/security.yml): `actions/checkout` i `actions/setup-python` przypięte pełnym skrótem commita (z komentarzem z wersją), obraz Trivy skrótem `@sha256:`. Obraz bazowy proxy ([proxy.Dockerfile](deploy/proxy.Dockerfile)) też przypięty skrótem.
+- **Do zrobienia na GitHubie:** zamknąć pull requesty Dependabota #1 (PostgreSQL 19), #2 (Python 3.15) i #3 (nginx 1.31) bez łączenia. Przy następnym przebiegu Dependabot nie zaproponuje ich ponownie.
+
 ---
 
 ### BIOD-32 – Kopia zapasowa na produkcji pomija bazę opinii
@@ -100,6 +113,12 @@ Token offline pozwala korzystać z konta Keycloaka (konsola konta, API konta) pr
 - Dodać `moderate.py` do obrazu i opisać w README polecenie `docker compose exec backend python backend/moderate.py …`.
 - Uruchamiać kopię z harmonogramu (cron na serwerze albo osobna usługa) i sprawdzać ją okresowo poleceniem `sprawdz`. Kopie przenosić poza serwer.
 
+**Status (27.12.2026): ✅ Usunięta.**
+- [backup.py](deploy/backup.py): źródło `--sqlite-container NAZWA` pobiera spójną kopię bazy opinii z kontenera backendu (API `backup` SQLite uruchamiane przez `docker exec`). Gdy bazy opinii nie ma, lokalnie albo w kontenerze, kopia **kończy się błędem**. Świadome pominięcie wymaga `--bez-opinii`.
+- [backup-prod.sh](deploy/backup-prod.sh): kopia produkcji (opinie z kontenera + `pg_dump`) do uruchamiania z crona, z przykładową linią harmonogramu. Gdy kontenery nie działają, kończy się błędem.
+- `moderate.py` jest w obrazie backendu. README opisuje polecenie `docker compose … exec backend python backend/moderate.py`.
+- Test: kopia z kontenera z bazą 3 opinii → `sprawdz` pokazuje 3 opinie. Kontener bez bazy → błąd, a plik kopii nie powstaje. Brak lokalnej bazy → błąd.
+
 ---
 
 ### BIOD-33 – Klucz kopii zapasowych musi być na serwerze
@@ -116,6 +135,12 @@ Token offline pozwala korzystać z konta Keycloaka (konsola konta, API konta) pr
 - Szyfrowanie asymetryczne: serwer ma tylko klucz publiczny (np. [age](https://age-encryption.org/) albo RSA-OAEP + klucz Fernet losowany dla każdej kopii), a klucz prywatny jest offline u administratora. Wtedy przejęcie serwera nie odsłania starszych kopii.
 - W `odtworz` przyjmować tylko nazwy z manifestu bez ukośników (`Path(name).name == name`).
 
+**Status (27.12.2026): ✅ Usunięta.**
+- Nowy format kopii (`KNS-BACKUP-2`): archiwum jest szyfrowane losowym kluczem Fernet, a ten klucz kluczem publicznym RSA-4096 (OAEP, SHA-256). Polecenie `klucze` tworzy parę kluczy. Klucz prywatny jest zaszyfrowany hasłem (min. 12 znaków) i nie trafia na serwer. Serwer ma tylko `BACKUP_PUBLIC_KEY`. Kopie w starym formacie (`BACKUP_KEY`) nadal da się odczytać.
+- `odtworz` / `sprawdz` czytają tylko pliki wymienione w manifeście i odrzucają nazwy z katalogami, `..`, ścieżkami bezwzględnymi i literą dysku. Pliki archiwum spoza manifestu są pomijane.
+- Test: sam klucz publiczny nie odczyta kopii. Złe hasło klucza, inny klucz prywatny i zmieniony plik → odrzucone. Spreparowane kopie z nazwami `../ucieczka.txt`, `/tmp/abs.txt`, `C:\ucieczka.txt` i `podkatalog/x.txt`, zaszyfrowane prawidłowym kluczem publicznym → odrzucone, nic nie zapisano poza katalogiem docelowym.
+- Ograniczenie: kto ma klucz publiczny, może utworzyć kopię, którą da się odczytać, ale nie odczyta cudzych kopii. Kopie należy więc przechowywać w miejscu, do którego zapis ma tylko administrator.
+
 ---
 
 ### BIOD-34 – Brak limitu sesji aplikacji na konto
@@ -127,6 +152,8 @@ Token offline pozwala korzystać z konta Keycloaka (konsola konta, API konta) pr
 **Skutek.** Jedno konto może zwiększać zużycie pamięci backendu. Lokalnie nic tego nie ogranicza. Na produkcji ogranicza to limit proxy 2 żądania/s z jednego IP (BIOD-24), co daje kilka tysięcy sesji z jednego adresu na 30 minut. Przy wielu adresach rośnie to dalej, aż do wyczerpania pamięci procesu. Każde logowanie to też zapytanie do Keycloaka.
 
 **Rekomendacja.** Ograniczyć liczbę sesji na konto (np. 10; przy przekroczeniu usuwać najstarszą) i łączną liczbę sesji w procesie. Przy przekroczeniu limitu łącznego odrzucać nowe logowania z błędem 503. Opcjonalnie: nie przechowywać całego ID tokenu, tylko to, co potrzebne do wylogowania.
+
+**Status (27.12.2026): ✅ Usunięta.** `SessionStore.create` ([app.py](backend/app.py)) usuwa najstarsze sesje konta ponad `MAX_SESSIONS_PER_USER` (domyślnie 10). Przy łącznej liczbie sesji `MAX_SESSIONS_TOTAL` (domyślnie 10 000, ok. 20 MB) zgłasza `SessionLimitReached`, a `/auth/callback` odrzuca wtedy logowanie (przekierowanie z komunikatem błędu i wpis w logu). Test: 13 logowań SSO jednego konta → aktywnych jest 10 najnowszych sesji, a 3 najstarsze wygasły. Limit łączny sprawdzono testem jednostkowym. ID token zostaje w sesji, bo jest potrzebny jako `id_token_hint` przy wylogowaniu.
 
 ---
 
@@ -146,6 +173,19 @@ Prawa dostępu `0o600` ustawiane przez `backup.py` nie działają w Windows ani 
 
 **Rekomendacja.** Przenieść repozytorium poza OneDrive (np. `C:\dev\…`) albo wykluczyć z synchronizacji przynajmniej `.env`, `backend/data/` i `backups/`. Sekretów produkcyjnych (`.env.prod`) nigdy nie trzymać w folderze synchronizowanym. Po przeniesieniu rozważyć zmianę sekretów lokalnych.
 
+**Status (27.12.2026): ⚠️ Ryzyko zaakceptowane.**
+
+*Decyzja:* właściciel projektu świadomie pozostawia repozytorium w obecnym katalogu (OneDrive) w środowisku deweloperskim.
+
+*Uzasadnienie:*
+- dotyczy wyłącznie lokalnego środowiska deweloperskiego z danymi testowymi; porty usług są dostępne tylko z `localhost`,
+- kod jest i tak publiczny (GitHub), a konta Keycloaka są w wolumenie Dockera, poza OneDrive,
+- dane produkcyjne, `.env.prod`, klucz prywatny kopii (BIOD-33) i kopie produkcyjne nie będą przechowywane w folderze synchronizowanym z chmurą.
+
+*Środki ograniczające:* ostrzeżenie w README (sekcja „Kopie zapasowe”); ostrzeżenie w `backup.py`, gdy katalog kopii jest w OneDrive; wpis `kns-backup-*.pem` w `.gitignore`.
+
+*Warunki ponownej oceny:* przed publikacją serwisu, przed pojawieniem się w środowisku deweloperskim prawdziwych danych osobowych albo sekretów produkcyjnych, a także gdy folder zostanie komukolwiek udostępniony. Wtedy należy przenieść katalog poza OneDrive (albo przenieść poza niego `.env`, `backend/data/` i `backups/`) i zmienić sekrety z `.env`.
+
 ---
 
 ### BIOD-36 – Luki w polityce prywatności i procesie moderacji
@@ -164,6 +204,11 @@ Prawa dostępu `0o600` ustawiane przez `backup.py` nie działają w Windows ani 
 - W punkcie 4 podać okres przechowywania dziennika moderacji (np. 12 miesięcy) i dodać jego czyszczenie w `moderate.py`.
 - W `moderate.py usun` pobierać przez API administratora adres e-mail autora (konto serwisowe `kns-web` ma `view-users`) i wypisywać gotową treść uzasadnienia. W dzienniku zapisywać, że powiadomienie wysłano.
 
+**Status (27.12.2026): ✅ Usunięta.**
+- [Polityka prywatności](polityka-prywatnosci.html), punkt 5: odbiorcy danych, czyli dostawca hostingu i dostawca poczty elektronicznej (umowa powierzenia, art. 28). Punkt 4: dziennik moderacji przechowywany 12 miesięcy. Punkt 3: cel „moderacja opinii” z podstawą prawną (art. 6 ust. 1 lit. c RODO w zw. z art. 16 i 17 DSA).
+- [moderate.py](backend/moderate.py): `usun` pobiera z API administratora adres e-mail autora (konto serwisowe `kns-web`, tylko odczyt). Wypisuje gotowe uzasadnienie z powodem, podstawą i informacją o możliwości odwołania (DSA art. 17 ust. 3). W dzienniku zapisuje `powiadomienie=oczekuje`, a gdy adresu nie ma, informację o jego braku. Polecenie `powiadomiono <id>` zapisuje wysłanie uzasadnienia, a `dziennik` pokazuje wpisy. Wpisy starsze niż 12 miesięcy są usuwane przy każdym uruchomieniu.
+- Test na kopii narzędzia (bez prawdziwej bazy): adres autora pobrany z Keycloaka, uzasadnienie zawiera powód, znaki nowej linii w powodzie nie tworzą nowych wpisów, `powiadomiono` zapisane, a nieznany identyfikator odrzucony. Dla usuniętego konta pojawia się informacja o braku adresu. Wpis sprzed 12 miesięcy usunięty, nowszy zachowany.
+
 ---
 
 ### BIOD-37 – Uwagi informacyjne
@@ -175,6 +220,13 @@ Prawa dostępu `0o600` ustawiane przez `backup.py` nie działają w Windows ani 
 | c | **Stronicowanie w `cleanup-unverified.sh`:** usuwanie kont w trakcie przeglądania stron (`first += 100`) przesuwa wyniki, więc przy ponad 100 niepotwierdzonych kontach część zostanie pominięta do następnego przebiegu (6 h). `backup.py --zachowaj 0` zachowuje wszystkie kopie zamiast żadnej. | Po usunięciu nie zwiększać `first`; sprawdzać `--zachowaj ≥ 1`. |
 | d | **Kopia H2 „na gorąco”:** archiwum wolumenu H2 przy działającym Keycloaku może być niespójne (opisane w skrypcie). | Dotyczy tylko środowiska deweloperskiego; produkcja używa `pg_dump`. |
 | e | **Zgłaszanie tylko przez `mailto:`:** link wymaga skonfigurowanego programu pocztowego. Bez niego kliknięcie nic nie robi. Adres jest jednak podany w polityce. | Rozważyć prosty formularz zgłoszenia w serwisie (DSA art. 16 ust. 1: „łatwo dostępny, przyjazny dla użytkownika”). |
+
+**Status (27.12.2026):**
+- **a ✅** [docker-compose.prod.yml](docker-compose.prod.yml): `cap_drop: [ALL]` i `no-new-privileges` dla backendu, proxy i trzech usług Keycloaka. Backend i proxy mają `read_only: true` z `tmpfs`: backend na `/tmp`, proxy na `/etc/nginx/conf.d`, `/var/cache/nginx`, `/var/run` i `/tmp`. Proxy dostaje z powrotem tylko `CHOWN`, `SETUID` i `SETGID`, bo proces główny przechodzi na użytkownika `nginx`. PostgreSQL ma `no-new-privileges` bez `cap_drop`, bo jego skrypt startowy zmienia właściciela katalogu danych. Test z tymi samymi opcjami (`docker run`): backend zapisuje bazę w wolumenie i odpowiada, proxy z TLS → backend 200 (procesy robocze nginx jako `nginx`), Keycloak i PostgreSQL startują.
+- **b ✅** `KC_BOOTSTRAP_ADMIN_CLIENT_*` przeniesione do [deploy/bootstrap.yml](deploy/bootstrap.yml), dołączanego tylko przy pierwszym uruchomieniu. Pusta wartość zmiennej nie wystarcza: Keycloak 26.8.4 z pustym sekretem odmawia startu („bootstrap-admin-client-id available only when bootstrap admin client secret is set”). Dlatego zmiennych w ogóle nie ma w głównym pliku. `docker compose config` bez pliku bootstrap nie zawiera sekretu. W konfiguracji deweloperskiej zmienna zostaje, bo instalacja jest tylko lokalna.
+- **c ✅** [cleanup-unverified.sh](keycloak/init/cleanup-unverified.sh) przesuwa `first` o liczbę kont pozostawionych na stronie, a nie o 100. Test na atrapie `kcadm.sh` ze stroną 3 i 15 kontami: stara wersja usunęła 7 z 12 kwalifikujących się kont, nowa usunęła wszystkie 12 i zostawiła konto z hasłem, konto serwisowe i nowe konto. `backup.py --zachowaj` przyjmuje tylko wartości ≥ 1.
+- **d – zaakceptowane.** Dotyczy tylko środowiska deweloperskiego. Produkcja używa `pg_dump`, a ostrzeżenie jest w skrypcie i README.
+- **e – zaakceptowane, do rozważenia przed publikacją.** Adres do zgłoszeń jest w polityce prywatności (punkt 9), a link `mailto:` wypełnia temat i dane opinii. Formularz w serwisie wymagałby nowego punktu API przyjmującego dane od niezalogowanych osób, z własną ochroną przed nadużyciami. To osobna funkcja, a nie poprawka konfiguracji.
 
 ---
 
@@ -204,7 +256,7 @@ Prawa dostępu `0o600` ustawiane przez `backup.py` nie działają w Windows ani 
 | **P1 – natychmiast** | Zamknąć PR Dependabota #1 – #3; `ignore` dla wersji głównych; usunąć `pip` z obrazu backendu, żeby CI było zielone | BIOD-31 | mały |
 | **P2 – krótki termin** | Nazwy plików `requirements.in` / `requirements.txt`; Dependabot dla `/deploy`; akcje i Trivy przypięte skrótem | BIOD-31 | mały |
 | **P2 – krótki termin** | Limit sesji na konto i łączny | BIOD-34 | mały |
-| **P2 – krótki termin** | Przenieść repozytorium poza OneDrive albo wykluczyć `.env`, `backend/data/`, `backups/` | BIOD-35 | bardzo mały |
+| **Zaakceptowane** | Repozytorium w OneDrive – ryzyko zaakceptowane dla środowiska deweloperskiego; ponowna ocena przed publikacją | BIOD-35 | – |
 | **P3 – przed publikacją** | Kopia bazy opinii z kontenera, błąd przy braku bazy, harmonogram; `moderate.py` w obrazie | BIOD-32 | mały |
 | **P3 – przed publikacją** | Szyfrowanie kopii kluczem publicznym; sprawdzanie nazw przy odtwarzaniu | BIOD-33 | średni |
 | **P3 – przed publikacją** | Odbiorcy danych i okres dziennika moderacji w polityce; adres autora i uzasadnienie w `moderate.py` | BIOD-36 | mały |
@@ -212,7 +264,26 @@ Prawa dostępu `0o600` ustawiane przez `backup.py` nie działają w Windows ani 
 
 ---
 
-## 5. Odniesienia
+## 5. Weryfikacja poprawek
+
+Testy na działającej aplikacji po wprowadzeniu poprawek (27.12.2026):
+
+| Test | Wynik |
+|---|---|
+| BIOD-30: *direct grant* w klientach realmu, `offline_access` w rolach domyślnych, poprawne hasło przez `/token` | ✅ brak / brak / 400 bez tokenu |
+| Drugie uruchomienie `keycloak-init` | ✅ bez zmian (konfiguracja idempotentna) |
+| Trivy (HIGH/CRITICAL z poprawką): obraz backendu bez `pip`, obraz proxy | ✅ 0 / 0 |
+| Kopie zapasowe (25 sprawdzeń): klucze, szyfrowanie kluczem publicznym, złe hasło / inny klucz / zmieniony plik, baza opinii z kontenera, brak bazy → błąd, nazwy z `../` i ścieżki bezwzględne, `--zachowaj`, stary format | ✅ wszystkie |
+| BIOD-34: 13 logowań SSO jednego konta; limit łączny | ✅ aktywnych 10 najnowszych; logowanie ponad limit odrzucone |
+| BIOD-36: `moderate.py` (adres autora, uzasadnienie, dziennik, retencja) | ✅ wszystkie |
+| BIOD-37a: kontenery produkcyjne z `cap_drop`, `no-new-privileges`, `read_only` | ✅ start i ruch przez proxy |
+| BIOD-37b: Keycloak bez zmiennych bootstrap / z plikiem `bootstrap.yml` | ✅ startuje / tworzy `kns-automation` |
+| BIOD-37c: stronicowanie przy usuwaniu kont (atrapa `kcadm.sh`) | ✅ 12/12 (poprzednio 7/12) |
+| Regresja BIOD-04 – BIOD-13, BIOD-22, refaktoryzacji, zgłaszania opinii, weryfikacji e-mail (Edge headless) | ✅ wszystkie |
+
+---
+
+## 6. Odniesienia
 
 - OWASP Top 10:2021 – A05, A06, A07, A08; OWASP ASVS 4.0.3 – V2.2, V3.3, V14.2
 - CWE-22 (Path Traversal), CWE-307 (Improper Restriction of Excessive Authentication Attempts), CWE-320 (Key Management Errors), CWE-770 (Allocation of Resources Without Limits)

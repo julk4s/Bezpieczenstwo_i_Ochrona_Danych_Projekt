@@ -8,12 +8,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
 # BIOD-29c: instalacja z pliku blokady ze skrótami SHA-256 – podmieniony pakiet w PyPI lub po drodze
-# nie zostanie zainstalowany (pip przerywa przy niezgodności skrótu).
-COPY backend/requirements.lock backend/requirements.lock
-RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
+# nie zostanie zainstalowany (pip przerywa przy niezgodności skrótu). Plik requirements.txt generuje
+# pip-compile z requirements.in (BIOD-31: układ, który rozpoznaje Dependabot).
+# BIOD-31: po instalacji pip jest usuwany – aplikacja go nie używa, a jego dołączone biblioteki
+# (pip/_vendor: urllib3, msgpack…) miały znane podatności i zostawały w obrazie.
+COPY backend/requirements.txt backend/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r backend/requirements.txt \
+ && pip uninstall -y pip \
+ && rm -rf /usr/local/lib/python3.13/ensurepip
 
 # Tylko pliki potrzebne do działania: backend i publiczne pliki strony (bez .env, keycloak/, .git)
-COPY backend/app.py backend/opinions.py backend/
+# BIOD-32: moderate.py – narzędzie moderacji (docker compose exec backend python backend/moderate.py …)
+COPY backend/app.py backend/opinions.py backend/moderate.py backend/
 COPY *.html *.css *.js *.svg dane_studenci.json ./
 COPY fonts/ fonts/
 

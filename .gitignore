@@ -23,3 +23,6 @@ deploy/certs/
 
 # Kopie zapasowe (zaszyfrowane, ale nie do repozytorium)
 backups/
+
+# Klucze kopii zapasowych (BIOD-33) – prywatny nigdy do repozytorium
+kns-backup-*.pem

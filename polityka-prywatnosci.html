@@ -95,6 +95,7 @@
                   <tr><td>Założenie i prowadzenie konta, potwierdzenie adresu e-mail, logowanie, reset hasła e-mailem</td><td>dane konta, ciasteczka sesji</td><td>art. 6 ust. 1 lit. b RODO (świadczenie usługi, o którą prosisz)</td></tr>
                   <tr><td>Publikowanie Twoich opinii pod nazwą użytkownika</td><td>opinie, nazwa użytkownika</td><td>art. 6 ust. 1 lit. b RODO</td></tr>
                   <tr><td>Ochrona kont i serwisu: blokada po nieudanych próbach logowania, limit prób z jednego adresu IP, dziennik zdarzeń konta, wykrywanie nadużyć i wyjaśnianie incydentów</td><td>dane techniczne i bezpieczeństwa</td><td>art. 6 ust. 1 lit. f RODO (prawnie uzasadniony interes: bezpieczeństwo)</td></tr>
+                  <tr><td>Moderacja opinii: rozpatrywanie zgłoszeń, usuwanie opinii naruszających zasady, przekazanie autorowi uzasadnienia</td><td>opinia, nazwa użytkownika, adres e-mail autora, powód usunięcia</td><td>art. 6 ust. 1 lit. c RODO w zw. z art. 16 i 17 rozporządzenia (UE) 2022/2065 (akt o usługach cyfrowych)</td></tr>
                   <tr><td>Zapamiętanie ustawień dostępności</td><td><code>kns_a11y_v1</code> (tylko w przeglądarce)</td><td>art. 6 ust. 1 lit. f RODO; zapis niezbędny do działania funkcji, o którą prosisz</td></tr>
                 </tbody>
               </table>
@@ -110,13 +111,19 @@
               <li><strong>Licznik nieudanych logowań:</strong> do 12 godzin.</li>
               <li><strong>Dziennik zdarzeń konta (Keycloak):</strong> 30 dni, potem wpisy są usuwane automatycznie. Dziennik logowań i czynności administratorów: 90 dni.</li>
               <li><strong>Kopie zapasowe:</strong> zaszyfrowane kopie bazy kont i opinii przechowujemy przez 14 dni; dane usunięte z serwisu znikają z kopii najpóźniej po tym czasie.</li>
+              <li><strong>Dziennik moderacji</strong> (data, nazwa autora usuniętej opinii, powód, informacja o wysłaniu uzasadnienia): 12 miesięcy, potem wpisy są usuwane automatycznie.</li>
               <li><strong>Logi serwera:</strong> przez krótki czas, w ograniczonym rozmiarze (starsze wpisy są automatycznie nadpisywane).</li>
             </ul>
           </section>
 
           <section id="odbiorcy">
             <h2>5. Odbiorcy danych</h2>
-            <p>Nie sprzedajemy ani nie udostępniamy Twoich danych innym podmiotom. Dane są przechowywane na serwerze administratora. Treść opinii wraz z nazwą użytkownika jest publicznie widoczna dla odwiedzających serwis.</p>
+            <p>Nie sprzedajemy Twoich danych. Dane są przechowywane na serwerze administratora. Dostęp do nich mogą mieć wyłącznie podmioty, które przetwarzają je w naszym imieniu, na podstawie umowy powierzenia przetwarzania danych (art. 28 RODO), i tylko w zakresie potrzebnym do świadczenia usługi:</p>
+            <ul>
+              <li><strong>dostawca hostingu</strong> (serwer, na którym działa serwis i są przechowywane dane oraz kopie zapasowe),</li>
+              <li><strong>dostawca usług poczty elektronicznej</strong> (wysyłka wiadomości z linkiem potwierdzającym adres e-mail i resetem hasła – adres e-mail i treść wiadomości).</li>
+            </ul>
+            <p>Treść opinii wraz z nazwą użytkownika jest publicznie widoczna dla odwiedzających serwis.</p>
             <p>Strona nie pobiera żadnych zasobów z zewnętrznych serwerów (czcionki, skrypty i style są serwowane z serwera administratora), więc Twój adres IP nie trafia do podmiotów trzecich.</p>
           </section>
 

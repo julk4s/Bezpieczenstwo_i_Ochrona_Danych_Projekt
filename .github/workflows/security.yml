@@ -13,25 +13,28 @@ on:
 permissions:
   contents: read
 
+# BIOD-31: akcje i obraz Trivy przypięte pełnym skrótem (etykietę wersji można przestawić na inny kod);
+# Dependabot aktualizuje skróty akcji razem z komentarzem z numerem wersji.
+
 jobs:
   python:
     name: Zależności Pythona (pip-audit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - run: pip install pip-audit==2.10.1
-      - run: pip-audit --require-hashes -r backend/requirements.lock
+      - run: pip-audit --require-hashes -r backend/requirements.txt
 
   images:
     name: Obrazy Docker (Trivy)
     runs-on: ubuntu-latest
     env:
-      TRIVY: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL
+      TRIVY: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Własne obrazy – błąd przy podatności z dostępną poprawką
       - run: docker build -t kns-backend -f backend/Dockerfile .
       - run: docker build -t kns-proxy -f deploy/proxy.Dockerfile deploy

@@ -1,30 +1,44 @@
 """Szyfrowana kopia zapasowa danych serwisu (BIOD-21f, RODO art. 32 ust. 1 lit. b i c).
 
 Kopia zawiera:
-  * bazę opinii (SQLite) – spójna kopia przez API kopii SQLite, także podczas pracy backendu,
+  * bazę opinii (SQLite) – spójna kopia przez API kopii SQLite, także podczas pracy backendu:
+      - produkcja: z kontenera backendu (--sqlite-container; baza jest w wolumenie Dockera),
+      - lokalnie: z backend/data/kns.sqlite3 (albo --sqlite PLIK).
+    BIOD-32: brak bazy opinii to błąd, a nie cicho pominięty plik (świadome pominięcie: --bez-opinii),
   * bazę Keycloaka (konta, skróty haseł, konfiguracja realmów):
       - produkcja: pg_dump z kontenera PostgreSQL (--pg-container),
       - lokalnie: archiwum wolumenu H2 (--kc-volume; dla pewnej spójności zatrzymaj Keycloak).
-Całość jest pakowana do tar i szyfrowana (Fernet: AES-128-CBC + HMAC-SHA256) kluczem z BACKUP_KEY.
-Klucz przechowuj OSOBNO (menedżer haseł) – bez niego kopii nie da się odtworzyć, a kopia bez klucza
-jest bezużyteczna dla kogoś, kto ją przejmie. Kopie przechowuj także poza serwerem.
 
-  python deploy/backup.py klucz                                    # nowy klucz BACKUP_KEY
-  python deploy/backup.py kopia [--pg-container NAZWA | --kc-volume NAZWA] [--katalog backups] [--zachowaj 14]
+BIOD-33: szyfrowanie kluczem publicznym. Dla każdej kopii losowany jest klucz Fernet (AES-128-CBC
++ HMAC-SHA256), którym szyfrowane jest archiwum; ten klucz jest szyfrowany kluczem publicznym RSA-4096
+(OAEP, SHA-256). Na serwerze jest tylko klucz publiczny – wystarcza do tworzenia kopii, ale nie do ich
+odczytu. Klucz prywatny (zaszyfrowany hasłem) przechowuj poza serwerem, np. w menedżerze haseł.
+Przejęcie serwera nie odsłania więc kopii, także tych przechowywanych gdzie indziej.
+
+  python deploy/backup.py klucze [--katalog .]                     # nowa para kluczy (pyta o hasło)
+  python deploy/backup.py kopia [--sqlite-container NAZWA | --sqlite PLIK | --bez-opinii]
+                                [--pg-container NAZWA | --kc-volume NAZWA] [--katalog backups] [--zachowaj 14]
   python deploy/backup.py odtworz <plik.kns> <katalog>             # odszyfrowanie i rozpakowanie
   python deploy/backup.py sprawdz <plik.kns>                       # test odtwarzania (bez zapisu na dysk)
 
-Odtworzenie: kns.sqlite3 -> backend/data/; keycloak.sql -> `psql -U keycloak keycloak` w nowym
-kontenerze PostgreSQL; keycloak-h2.tar.gz -> rozpakować do wolumenu keycloak-db (Keycloak zatrzymany).
+Zmienne środowiskowe: BACKUP_PUBLIC_KEY (ścieżka do klucza publicznego – kopia), BACKUP_PRIVATE_KEY
+(ścieżka do klucza prywatnego – odtwarzanie), BACKUP_KEY_PASSPHRASE (hasło klucza prywatnego; bez niej
+skrypt o nie pyta). Kopie w starym formacie (symetryczny BACKUP_KEY) nadal da się odczytać.
+
+Odtworzenie: kns.sqlite3 -> backend/data/ (produkcja: wolumen backend-data); keycloak.sql ->
+`psql -U keycloak keycloak` w nowym kontenerze PostgreSQL; keycloak-h2.tar.gz -> rozpakować do wolumenu
+keycloak-db (Keycloak zatrzymany).
 """
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import io
 import json
 import os
 import sqlite3
+import struct
 import subprocess
 import sys
 import tarfile
@@ -32,16 +46,91 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 ROOT = Path(__file__).resolve().parent.parent
 SQLITE = ROOT / "backend" / "data" / "kns.sqlite3"
+CONTAINER_SQLITE = "/app/backend/data/kns.sqlite3"   # ścieżka bazy w kontenerze backendu
+MAGIC = b"KNS-BACKUP-2\n"                            # format z kluczem publicznym (BIOD-33)
+OAEP = padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+# Spójna kopia bazy wewnątrz kontenera (API backup SQLite) wypisana na standardowe wyjście
+SQLITE_DUMP = ("import sqlite3,sys\n"
+               f"s=sqlite3.connect('file:{CONTAINER_SQLITE}?mode=ro',uri=True)\n"
+               "d=sqlite3.connect(':memory:')\n"
+               "s.backup(d)\n"
+               "sys.stdout.buffer.write(d.serialize())\n")
 
 
-def fernet() -> Fernet:
-    key = os.environ.get("BACKUP_KEY")
-    if not key:
-        sys.exit("Brak zmiennej BACKUP_KEY (wygeneruj: python deploy/backup.py klucz).")
-    return Fernet(key.encode())
+def passphrase(confirm: bool = False) -> bytes:
+    value = os.environ.get("BACKUP_KEY_PASSPHRASE")
+    if value is None:
+        value = getpass.getpass("Hasło klucza prywatnego: ")
+        if confirm and value != getpass.getpass("Powtórz hasło: "):
+            sys.exit("Hasła się różnią.")
+    if confirm and len(value) < 12:
+        sys.exit("Hasło klucza prywatnego musi mieć co najmniej 12 znaków.")
+    return value.encode()
+
+
+def key_path(arg: str | None, env: str, what: str) -> Path:
+    path = arg or os.environ.get(env)
+    if not path:
+        sys.exit(f"Podaj {what} (zmienna {env}; nową parę kluczy tworzy: python deploy/backup.py klucze).")
+    if not Path(path).is_file():
+        sys.exit(f"Nie ma pliku klucza: {path}")
+    return Path(path)
+
+
+def generate_keys(directory: str) -> None:
+    out = Path(directory)
+    out.mkdir(parents=True, exist_ok=True)
+    pub_path, priv_path = out / "kns-backup-public.pem", out / "kns-backup-private.pem"
+    if pub_path.exists() or priv_path.exists():
+        sys.exit(f"W {out} są już klucze kopii – nie nadpisuję ich.")
+    secret = passphrase(confirm=True)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
+    fd = os.open(priv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                  serialization.BestAvailableEncryption(secret)))
+    pub_path.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                       serialization.PublicFormat.SubjectPublicKeyInfo))
+    print(f"Klucz publiczny (na serwer, BACKUP_PUBLIC_KEY): {pub_path}\n"
+          f"Klucz prywatny (POZA serwer, razem z hasłem): {priv_path}")
+
+
+def encrypt(data: bytes, public_key_file: Path) -> bytes:
+    public_key = serialization.load_pem_public_key(public_key_file.read_bytes())
+    if not isinstance(public_key, rsa.RSAPublicKey) or public_key.key_size < 3072:
+        sys.exit("Klucz publiczny musi być kluczem RSA o długości co najmniej 3072 bitów.")
+    data_key = Fernet.generate_key()                        # osobny klucz dla każdej kopii
+    wrapped = public_key.encrypt(data_key, OAEP)
+    return MAGIC + struct.pack(">H", len(wrapped)) + wrapped + Fernet(data_key).encrypt(data)
+
+
+def decrypt(blob: bytes, private_key_arg: str | None) -> bytes:
+    try:
+        if blob.startswith(MAGIC):
+            key_file = key_path(private_key_arg, "BACKUP_PRIVATE_KEY", "klucz prywatny kopii (--klucz-prywatny)")
+            try:
+                private_key = serialization.load_pem_private_key(key_file.read_bytes(), password=passphrase())
+            except (ValueError, TypeError):
+                sys.exit("Nieprawidłowe hasło klucza prywatnego albo uszkodzony plik klucza.")
+            (n,) = struct.unpack(">H", blob[len(MAGIC):len(MAGIC) + 2])
+            start = len(MAGIC) + 2
+            try:
+                data_key = private_key.decrypt(blob[start:start + n], OAEP)
+            except ValueError:
+                sys.exit("Ta kopia została zaszyfrowana innym kluczem albo plik jest uszkodzony.")
+            return Fernet(data_key).decrypt(blob[start + n:])
+        # stary format (przed BIOD-33): symetryczny klucz BACKUP_KEY
+        key = os.environ.get("BACKUP_KEY")
+        if not key:
+            sys.exit("To kopia w starym formacie – ustaw BACKUP_KEY, którym ją zaszyfrowano.")
+        return Fernet(key.encode()).decrypt(blob)
+    except (InvalidToken, struct.error):
+        sys.exit("Nieprawidłowy klucz albo uszkodzony/zmieniony plik kopii.")
 
 
 def sqlite_bytes(path: Path) -> bytes:
@@ -62,10 +151,27 @@ def run(cmd: list[str]) -> bytes:
     return res.stdout
 
 
+def opinions_db(args) -> bytes | None:
+    if args.sqlite_container:
+        data = run(["docker", "exec", args.sqlite_container, "python", "-c", SQLITE_DUMP])
+    elif args.bez_opinii:
+        return None
+    else:
+        path = Path(args.sqlite) if args.sqlite else SQLITE
+        if not path.is_file():
+            sys.exit(f"Nie ma bazy opinii {path}. Na produkcji użyj --sqlite-container NAZWA "
+                     "(baza jest w wolumenie Dockera); świadome pominięcie: --bez-opinii.")
+        data = sqlite_bytes(path)
+    if not data.startswith(b"SQLite format 3\x00"):
+        sys.exit("Pobrana baza opinii nie jest plikiem SQLite.")
+    return data
+
+
 def make_backup(args) -> Path:
+    public_key_file = key_path(args.klucz_publiczny, "BACKUP_PUBLIC_KEY", "klucz publiczny kopii (--klucz-publiczny)")
     files: dict[str, bytes] = {}
-    if SQLITE.exists():
-        files["kns.sqlite3"] = sqlite_bytes(SQLITE)
+    if (db := opinions_db(args)) is not None:
+        files["kns.sqlite3"] = db
     if args.pg_container:
         files["keycloak.sql"] = run(["docker", "exec", args.pg_container, "pg_dump", "-U", "keycloak", "--no-owner", "keycloak"])
     if args.kc_volume:
@@ -84,52 +190,80 @@ def make_backup(args) -> Path:
             tar.addfile(info, io.BytesIO(data))
     out_dir = Path(args.katalog)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if "onedrive" in str(out_dir.resolve()).lower():   # BIOD-35
+        print("UWAGA: katalog kopii jest synchronizowany z OneDrive – kopie trafią do chmury Microsoft. "
+              "Użyj katalogu spoza OneDrive (--katalog).", file=sys.stderr)
     out = out_dir / f"kns-{created.strftime('%Y%m%d-%H%M%S')}.kns"
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # tylko właściciel pliku
     with os.fdopen(fd, "wb") as f:
-        f.write(fernet().encrypt(buf.getvalue()))
-    for old in sorted(out_dir.glob("kns-*.kns"))[:-args.zachowaj]:  # rotacja: N najnowszych
+        f.write(encrypt(buf.getvalue(), public_key_file))
+    for old in sorted(out_dir.glob("kns-*.kns"))[:-args.zachowaj]:  # rotacja: N najnowszych (N >= 1)
         old.unlink()
     print(f"Kopia: {out} ({', '.join(f'{n} {m['rozmiar']} B' for n, m in manifest['pliki'].items())})")
     return out
 
 
-def open_backup(path: str) -> tuple[dict, dict[str, bytes]]:
-    try:
-        raw = fernet().decrypt(Path(path).read_bytes())
-    except InvalidToken:
-        sys.exit("Nieprawidłowy klucz albo uszkodzony/zmieniony plik kopii.")
+def safe_name(name: str) -> bool:
+    """BIOD-33: tylko zwykła nazwa pliku – bez katalogów, „..” i ścieżek bezwzględnych."""
+    return (bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
+            and ":" not in name and Path(name).name == name)
+
+
+def open_backup(path: str, private_key_arg: str | None) -> tuple[dict, dict[str, bytes]]:
+    raw = decrypt(Path(path).read_bytes(), private_key_arg)
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-        data = {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
-    manifest = json.loads(data.pop("manifest.json"))
-    for name, meta in manifest["pliki"].items():
-        if hashlib.sha256(data.get(name, b"")).hexdigest() != meta["sha256"]:
-            sys.exit(f"Niezgodna suma kontrolna: {name}")
+        members = {m.name: m for m in tar.getmembers() if m.isfile()}
+        if "manifest.json" not in members:
+            sys.exit("Kopia nie zawiera manifestu.")
+        manifest = json.loads(tar.extractfile(members["manifest.json"]).read())
+        data: dict[str, bytes] = {}
+        for name, meta in manifest["pliki"].items():
+            if not safe_name(name):
+                sys.exit(f"Niedozwolona nazwa pliku w kopii: {name!r}")
+            if name not in members:
+                sys.exit(f"Brak pliku z manifestu: {name}")
+            data[name] = tar.extractfile(members[name]).read()   # pliki spoza manifestu są pomijane
+            if hashlib.sha256(data[name]).hexdigest() != meta["sha256"]:
+                sys.exit(f"Niezgodna suma kontrolna: {name}")
     return manifest, data
+
+
+def at_least_one(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("musi być co najmniej 1")
+    return n
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Szyfrowana kopia zapasowa „Kierunek na Studia”.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("klucz")
+    g = sub.add_parser("klucze")
+    g.add_argument("--katalog", default=".")
     k = sub.add_parser("kopia")
+    src = k.add_mutually_exclusive_group()
+    src.add_argument("--sqlite-container", help="kontener backendu (produkcja)")
+    src.add_argument("--sqlite", help="plik bazy opinii (domyślnie backend/data/kns.sqlite3)")
+    src.add_argument("--bez-opinii", action="store_true", help="świadomie pomiń bazę opinii")
     k.add_argument("--pg-container")
     k.add_argument("--kc-volume")
     k.add_argument("--katalog", default=str(ROOT / "backups"))
-    k.add_argument("--zachowaj", type=int, default=14)
-    o = sub.add_parser("odtworz")
-    o.add_argument("plik")
-    o.add_argument("katalog")
-    s = sub.add_parser("sprawdz")
-    s.add_argument("plik")
+    k.add_argument("--zachowaj", type=at_least_one, default=14)
+    k.add_argument("--klucz-publiczny")
+    for name in ("odtworz", "sprawdz"):
+        o = sub.add_parser(name)
+        o.add_argument("plik")
+        if name == "odtworz":
+            o.add_argument("katalog")
+        o.add_argument("--klucz-prywatny")
     args = p.parse_args()
 
-    if args.cmd == "klucz":
-        print(Fernet.generate_key().decode())
+    if args.cmd == "klucze":
+        generate_keys(args.katalog)
     elif args.cmd == "kopia":
         make_backup(args)
     else:
-        manifest, data = open_backup(args.plik)
+        manifest, data = open_backup(args.plik, args.klucz_prywatny)
         if "kns.sqlite3" in data:
             db = sqlite3.connect(":memory:")
             db.deserialize(data["kns.sqlite3"])

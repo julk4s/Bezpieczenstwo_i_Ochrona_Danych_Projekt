@@ -2,13 +2,19 @@
 #
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 #
+# Pierwsze uruchomienie (pusta baza; BIOD-37b) – z plikiem tworzącym konto serwisowe, a potem bez niego:
+#   docker compose -f docker-compose.prod.yml -f deploy/bootstrap.yml --env-file .env.prod up -d --build
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+#
 # Różnice względem wersji deweloperskiej:
 #   * Keycloak w trybie `start` (produkcyjnym) z bazą PostgreSQL zamiast wbudowanej H2,
 #   * TLS na proxy nginx (certyfikaty w deploy/certs/), HTTP przekierowany na HTTPS, HSTS,
 #   * backend w kontenerze na serwerze WSGI waitress, APP_URL z https:// (ciasteczko Secure, HSTS),
 #   * prawdziwy serwer SMTP (KC_SMTP_*), brak Mailpita,
 #   * panel administratora tylko z adresów ADMIN_ALLOW_CIDR (BIOD-15),
-#   * jedyne opublikowane porty: 80 i 443 proxy; Keycloak, baza i backend tylko w sieci Dockera.
+#   * jedyne opublikowane porty: 80 i 443 proxy; Keycloak, baza i backend tylko w sieci Dockera,
+#   * BIOD-37a: kontenery bez zbędnych uprawnień jądra (cap_drop: ALL), bez możliwości ich podniesienia
+#     (no-new-privileges); backend i proxy z systemem plików tylko do odczytu.
 # Wymagane zmienne: patrz sekcja „Produkcja” w .env.example.
 
 x-logging: &logging
@@ -17,10 +23,16 @@ x-logging: &logging
     max-size: "5m"
     max-file: "3"
 
+# BIOD-37a: wspólne ograniczenia kontenerów
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
     image: postgres:17.12-alpine
     logging: *logging
+    security_opt: ["no-new-privileges:true"]   # BIOD-37a (bez cap_drop: entrypoint zmienia właściciela danych)
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
@@ -36,6 +48,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     logging: *logging
+    <<: *hardening
     command: ["start", "--import-realm"]
     environment:
       KC_DB: postgres
@@ -46,8 +59,9 @@ services:
       KC_HTTP_ENABLED: "true"        # HTTP tylko w sieci Dockera; na zewnątrz TLS na proxy
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
-      KC_BOOTSTRAP_ADMIN_CLIENT_ID: kns-automation
-      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
+      # BIOD-37b: konto serwisowe kns-automation (KC_BOOTSTRAP_ADMIN_CLIENT_*) Keycloak tworzy tylko przy
+      # pierwszym starcie – te zmienne dodaje plik deploy/bootstrap.yml, dołączany tylko wtedy.
+      # Później sekret nie jest w zmiennych działającego kontenera Keycloaka (docker inspect).
       KNS_CLIENT_SECRET: ${KNS_CLIENT_SECRET:?Ustaw KNS_CLIENT_SECRET}
       APP_URL: https://${APP_HOST:?Ustaw APP_HOST}
       KNS_BACKCHANNEL_URL: http://backend:8000/auth/backchannel-logout
@@ -62,6 +76,7 @@ services:
 
   keycloak-init:
     image: quay.io/keycloak/keycloak:26.8.4
+    <<: *hardening
     entrypoint: ["/bin/bash", "/opt/kns-init/configure.sh"]
     environment:
       KC_ADMIN_USER: ${KC_ADMIN_USER:?Ustaw KC_ADMIN_USER}
@@ -85,6 +100,7 @@ services:
   keycloak-cleanup:
     image: quay.io/keycloak/keycloak:26.8.4
     logging: *logging
+    <<: *hardening
     entrypoint: ["/bin/bash", "/opt/kns-init/cleanup-unverified.sh"]
     environment:
       KC_AUTOMATION_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
@@ -101,6 +117,9 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     logging: *logging
+    <<: *hardening
+    read_only: true                 # zapisywalne tylko: wolumen z bazą opinii i /tmp
+    tmpfs: [/tmp]
     environment:
       APP_URL: https://${APP_HOST:?Ustaw APP_HOST}
       KEYCLOAK_URL: https://${AUTH_HOST:?Ustaw AUTH_HOST}
@@ -123,6 +142,12 @@ services:
       context: deploy
       dockerfile: proxy.Dockerfile   # nginx:1.30.9-alpine + aktualizacje pakietów (BIOD-29b)
     logging: *logging
+    <<: *hardening
+    # proces główny nginx przechodzi na użytkownika nginx i zakłada katalogi tymczasowe
+    cap_add: [CHOWN, SETUID, SETGID]
+    read_only: true
+    # zapisywalne: konfiguracja generowana z szablonu, pliki tymczasowe i PID nginx
+    tmpfs: [/etc/nginx/conf.d, /var/cache/nginx, /var/run, /tmp]
     ports:
       - "${HTTP_PORT:-80}:8080"
       - "${HTTPS_PORT:-443}:8443"

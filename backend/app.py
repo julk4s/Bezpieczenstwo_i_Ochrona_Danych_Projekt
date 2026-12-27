@@ -69,6 +69,11 @@ USE_HTTPS = APP_URL.startswith("https://")
 
 SESSION_IDLE_TIMEOUT = 30 * 60        # 30 min bezczynności
 SESSION_ABSOLUTE_TIMEOUT = 8 * 3600   # maks. 8 h od zalogowania
+# BIOD-34: limity sesji w pamięci – jedno konto nie może zwiększać zużycia pamięci bez końca
+# (np. seria logowań przez SSO). Przy przekroczeniu limitu na konto usuwana jest najstarsza sesja
+# tego konta; przy przekroczeniu limitu łącznego nowe logowania są odrzucane.
+MAX_SESSIONS_PER_USER = int(os.environ.get("MAX_SESSIONS_PER_USER", "10"))
+MAX_SESSIONS_TOTAL = int(os.environ.get("MAX_SESSIONS_TOTAL", "10000"))
 
 app = Flask(__name__, static_folder=None)
 app.config.update(
@@ -95,6 +100,10 @@ oauth.register(
 
 
 # ---------------------------------------------------------------- sesje -----
+class SessionLimitReached(Exception):
+    pass
+
+
 class SessionStore:
     """Sesje po stronie serwera (w pamięci). Ciasteczko zawiera tylko losowe `sid`.
 
@@ -113,6 +122,11 @@ class SessionStore:
         now = time.time()
         with self._lock:
             self._purge(now)
+            own = sorted((e["created"], k) for k, e in self._data.items() if e["sub"] == sub)
+            for _, old in own[:max(0, len(own) - MAX_SESSIONS_PER_USER + 1)]:
+                del self._data[old]                       # BIOD-34: najstarsze sesje tego konta
+            if len(self._data) >= MAX_SESSIONS_TOTAL:
+                raise SessionLimitReached()
             self._data[sid] = {"sub": sub, "user": user, "id_token": id_token, "kc_sid": kc_sid,
                                "created": now, "last_seen": now}
         return sid
@@ -394,7 +408,11 @@ def callback():
     }
     # Access/refresh token nie są przechowywane – aplikacja nie wywołuje API w imieniu użytkownika.
     # ID token zostaje tylko jako `id_token_hint` przy wylogowaniu.
-    session["sid"] = store.create(claims.get("sub", ""), user, token.get("id_token"), claims.get("sid"))
+    try:
+        session["sid"] = store.create(claims.get("sub", ""), user, token.get("id_token"), claims.get("sid"))
+    except SessionLimitReached:
+        log.warning("Osiągnięto łączny limit sesji (%d) – logowanie odrzucone", MAX_SESSIONS_TOTAL)
+        return redirect("/logowanie.html?blad=serwer")
     log.info("Zalogowano użytkownika %s", claims.get("sub"))
     return redirect(next_url)
 

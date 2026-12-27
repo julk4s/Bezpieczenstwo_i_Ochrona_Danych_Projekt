@@ -1,4 +1,12 @@
 # BIOD-12: automatyczne powiadomienia o nowych wersjach (w tym poprawkach bezpieczeństwa)
+# BIOD-31:
+#  * nowe wersje główne (np. PostgreSQL 17 -> 19) wymagają migracji danych albo kodu – Dependabot ich
+#    nie proponuje; aktualizuje się je ręcznie (PostgreSQL: kopia, pg_upgrade albo zrzut i odtworzenie),
+#  * Python i nginx: tylko poprawki w obecnej gałęzi (3.13.x, 1.30.x). Nowa wersja Pythona
+#    (3.13 -> 3.15) to zmiana „minor” w numeracji, ale wymaga testów; nieparzyste gałęzie nginx
+#    (1.31) to gałąź rozwojowa (mainline), a nie stabilna,
+#  * pip: requirements.in (wersje bezpośrednie) + requirements.txt (pip-compile, ze skrótami) –
+#    Dependabot aktualizuje oba pliki, więc poprawka trafia do tego, z czego naprawdę się instaluje.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -9,10 +17,35 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: docker
     directory: /backend
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

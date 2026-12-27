@@ -127,6 +127,22 @@ $K update authentication/required-actions/delete_account -r "$APP_REALM" -s enab
 $K add-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --cclientid account --rolename delete-account
 echo "Realm $APP_REALM: samodzielne usuwanie konta włączone."
 
+# BIOD-30: żaden klient realmu aplikacji nie przyjmuje loginu i hasła bezpośrednio w punkcie
+# tokenów (grant_type=password). Domyślnie robił to wbudowany admin-cli – z pominięciem formularza
+# logowania i limitu prób w nginx (zgadywanie haseł na wielu kontach z jednego IP).
+$K get clients -r "$APP_REALM" --fields id,clientId,directAccessGrantsEnabled --format csv --noquotes |
+while IFS=, read -r C_ID C_NAME C_DAG; do
+  if [ "$C_DAG" = true ]; then
+    $K update "clients/$C_ID" -r "$APP_REALM" -s directAccessGrantsEnabled=false
+    echo "Klient $C_NAME: logowanie hasłem w punkcie tokenów wyłączone."
+  fi
+done
+# BIOD-30: bez tokenów offline (ważnych 30 dni bez przeglądarki) – aplikacja ich nie używa.
+if $K get-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --fields name --format csv --noquotes | grep -qx offline_access; then
+  $K remove-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --rolename offline_access
+  echo "Realm $APP_REALM: rola offline_access usunięta z ról domyślnych."
+fi
+
 # Backend sprawdza, czy konto nadal istnieje, żeby usunąć opinie usuniętych kont.
 # Konto serwisowe klienta kns-web dostaje wyłącznie rolę odczytu realm-management/view-users.
 CLIENT_UUID=$($K get clients -r "$APP_REALM" -q clientId=kns-web --fields id --format csv --noquotes)

@@ -1,0 +1,14 @@
+# BIOD-37b: tylko na PIERWSZE uruchomienie produkcji (pusta baza Keycloaka). Keycloak tworzy wtedy konto
+# serwisowe kns-automation, którym keycloak-init konfiguruje realmy i zakłada konto administratora.
+#
+#   docker compose -f docker-compose.prod.yml -f deploy/bootstrap.yml --env-file .env.prod up -d --build
+#
+# Po zakończeniu keycloak-init uruchom ponownie BEZ tego pliku – Keycloak zostanie utworzony od nowa
+# bez sekretu w zmiennych środowiskowych:
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+services:
+  keycloak:
+    environment:
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: kns-automation
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
