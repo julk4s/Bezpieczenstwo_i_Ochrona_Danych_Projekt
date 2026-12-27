@@ -6,6 +6,16 @@
 server_tokens off;
 client_max_body_size 64k;
 
+# Utwardzenie: krótkie limity czasu (ochrona przed wolnymi klientami – „slowloris”)
+# i limit jednoczesnych połączeń z jednego IP
+client_header_timeout 10s;
+client_body_timeout   10s;
+send_timeout          10s;
+large_client_header_buffers 4 16k;
+limit_conn_zone $binary_remote_addr zone=perip:10m;
+limit_conn perip 50;
+limit_conn_status 429;
+
 # Limity prób z jednego IP (jak w keycloak/nginx/nginx.conf – BIOD-03, BIOD-09)
 map $request_method $kc_post_ip {
     POST    $binary_remote_addr;
@@ -20,6 +30,8 @@ limit_req_status 429;
 ssl_certificate     /etc/nginx/certs/fullchain.pem;
 ssl_certificate_key /etc/nginx/certs/privkey.pem;
 ssl_protocols TLSv1.2 TLSv1.3;
+# Utwardzenie: w TLS 1.2 tylko szyfry AEAD z utajnianiem z wyprzedzeniem (Mozilla „intermediate”)
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 ssl_prefer_server_ciphers off;
 ssl_session_cache shared:TLS:10m;
 ssl_session_tickets off;
@@ -33,15 +45,27 @@ proxy_set_header X-Forwarded-Port  443;
 proxy_buffer_size 16k;
 proxy_buffers 8 16k;
 
-# HTTP -> HTTPS
+# HTTP -> HTTPS (tylko dla własnych nazw hostów)
+server {
+    listen 8080;
+    server_name ${APP_HOST} ${AUTH_HOST};
+    return 301 https://$host$request_uri;
+}
+
+# Utwardzenie: żądania z nieznaną nazwą hosta (skanery po adresie IP, podstawione nagłówki Host)
+# są odrzucane bez odpowiedzi; dla HTTPS – już na etapie uzgadniania TLS, bez ujawniania certyfikatu.
 server {
     listen 8080 default_server;
-    return 301 https://$host$request_uri;
+    return 444;
+}
+server {
+    listen 8443 ssl default_server;
+    ssl_reject_handshake on;
 }
 
 # Aplikacja (backend Flask na waitress)
 server {
-    listen 8443 ssl default_server;
+    listen 8443 ssl;
     http2 on;
     server_name ${APP_HOST};
 

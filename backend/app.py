@@ -784,4 +784,6 @@ if __name__ == "__main__":
     # Za proxy HTTPS (produkcja) waitress przyjmuje X-Forwarded-* tylko od adresu TRUSTED_PROXY.
     proxy = {"trusted_proxy": os.environ["TRUSTED_PROXY"],
              "trusted_proxy_headers": "x-forwarded-for x-forwarded-proto"} if os.environ.get("TRUSTED_PROXY") else {}
-    serve(app, host=host, port=port, ident="kns", threads=8, max_request_body_size=64 * 1024, **proxy)
+    # Utwardzenie: bezczynne połączenie zamykane po 30 s (domyślnie 120 s), maks. 100 połączeń naraz.
+    serve(app, host=host, port=port, ident="kns", threads=8, max_request_body_size=64 * 1024,
+          channel_timeout=30, connection_limit=100, **proxy)

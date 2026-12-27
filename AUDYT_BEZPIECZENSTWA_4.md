@@ -281,6 +281,20 @@ Testy na działającej aplikacji po wprowadzeniu poprawek (27.12.2026):
 | BIOD-37c: stronicowanie przy usuwaniu kont (atrapa `kcadm.sh`) | ✅ 12/12 (poprzednio 7/12) |
 | Regresja BIOD-04 – BIOD-13, BIOD-22, refaktoryzacji, zgłaszania opinii, weryfikacji e-mail (Edge headless) | ✅ wszystkie |
 
+### Utwardzenie końcowe (27.12.2026)
+
+Po poprawkach wprowadzono dodatkowe utwardzenie, które nie wynika z konkretnego zagrożenia:
+
+| Obszar | Zmiana | Sprawdzenie |
+|---|---|---|
+| Keycloak | funkcja `impersonation` wyłączona (`KC_FEATURES_DISABLED`) | `serverinfo`: wyłączona |
+| Keycloak | PKCE S256 wymagane dla klientów publicznych z logowaniem przez przeglądarkę (`account`, `account-console`, `security-admin-console`) – [configure.sh](keycloak/init/configure.sh) | żądanie autoryzacji bez `code_challenge` → `invalid_request` |
+| Keycloak | rotacja refresh tokenów (`revokeRefreshToken`, `refreshTokenMaxReuse=0`) | ustawienia realmu |
+| Kontenery lokalne | `cap_drop: ALL`, `no-new-privileges` (proxy z `CHOWN`/`SETUID`/`SETGID`) – [docker-compose.yml](docker-compose.yml) | wszystkie usługi działają; regresja przechodzi |
+| Kontenery produkcyjne | limity pamięci (`mem_limit`) i procesów (`pids_limit`); sprawdzanie stanu backendu | backend `healthy`, Keycloak startuje z limitem 1536 MB |
+| nginx (produkcja) | limity czasu nagłówków i treści (10 s), 50 połączeń z IP, szyfry AEAD w TLS 1.2, odrzucanie nieznanych nazw hostów (`ssl_reject_handshake`, `444`) | znany host → 200, nieznany → odrzucony przy TLS; TLS 1.1 i szyfr CBC odrzucone |
+| Backend | waitress: `channel_timeout=30`, `connection_limit=100` | regresja przechodzi |
+
 ---
 
 ## 6. Odniesienia

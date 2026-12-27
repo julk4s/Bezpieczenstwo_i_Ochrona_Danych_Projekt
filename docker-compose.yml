@@ -13,9 +13,15 @@ x-logging: &logging
     max-size: "5m"
     max-file: "3"
 
+# Utwardzenie (jak BIOD-37a na produkcji): bez zbędnych uprawnień jądra i bez możliwości ich podniesienia
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   keycloak:
     logging: *logging
+    <<: *hardening
     image: quay.io/keycloak/keycloak:26.8.4
     # start-dev = tryb deweloperski (HTTP, wbudowana baza H2). Konfiguracja produkcyjna
     # (`start`, HTTPS, PostgreSQL): docker-compose.prod.yml.
@@ -29,6 +35,8 @@ services:
       # logowanie użytkowników, pod 127.0.0.1:8181 – panel i API administratora (BIOD-15,
       # podział w keycloak/nginx/nginx.conf). Na produkcji stały KC_HOSTNAME: docker-compose.prod.yml.
       KC_HEALTH_ENABLED: "true"
+      # Utwardzenie: bez impersonacji – administrator nie może zalogować się jako użytkownik
+      KC_FEATURES_DISABLED: impersonation
       # Wbudowana baza H2 (start-dev) utworzona przez Keycloak < 26.2 ma dane logowania sa/password;
       # nowsze wersje domyślnie używają innych. Baza jest dostępna tylko w kontenerze.
       KC_DB_USERNAME: sa
@@ -56,6 +64,8 @@ services:
   keycloak-proxy:
     image: nginx:1.30.9-alpine
     logging: *logging
+    <<: *hardening
+    cap_add: [CHOWN, SETUID, SETGID]   # proces główny nginx przechodzi na użytkownika nginx
     ports:
       # Port dostępny tylko z tego komputera (nie z całej sieci lokalnej)
       - "127.0.0.1:8180:8080"   # adres publiczny (logowanie użytkowników)
@@ -70,6 +80,7 @@ services:
   # Jednorazowo po starcie: polityka haseł, ochrona przed brute force, usuwanie kont (keycloak/init/configure.sh)
   keycloak-init:
     image: quay.io/keycloak/keycloak:26.8.4
+    <<: *hardening
     entrypoint: ["/bin/bash", "/opt/kns-init/configure.sh"]
     environment:
       KC_ADMIN_USER: ${KC_ADMIN_USER:?Ustaw KC_ADMIN_USER w pliku .env}
@@ -86,6 +97,7 @@ services:
   keycloak-cleanup:
     image: quay.io/keycloak/keycloak:26.8.4
     logging: *logging
+    <<: *hardening
     entrypoint: ["/bin/bash", "/opt/kns-init/cleanup-unverified.sh"]
     environment:
       KC_AUTOMATION_SECRET: ${KC_AUTOMATION_SECRET:?Ustaw KC_AUTOMATION_SECRET}
@@ -102,6 +114,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35.1
     logging: *logging
+    <<: *hardening
     environment:
       # BIOD-21e: skrzynka (z linkami resetu hasła) i jej API tylko po podaniu hasła
       MP_UI_AUTH: "kns:${MAILPIT_PASSWORD:?Ustaw MAILPIT_PASSWORD w pliku .env}"

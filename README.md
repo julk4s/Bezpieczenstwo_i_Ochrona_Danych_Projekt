@@ -94,6 +94,12 @@ Przy **pierwszym** uruchomieniu (pusta baza) dołącz `-f deploy/bootstrap.yml`.
 
 Zmienne opisuje sekcja „Produkcja” w `.env.example`. Jeśli działa więcej niż jedna instancja backendu, sesje trzeba przenieść do Redisa.
 
+### Utwardzenie
+- **Keycloak:** wyłączona funkcja impersonation (administrator nie może zalogować się jako użytkownik). PKCE S256 jest wymagane dla wszystkich klientów logujących przez przeglądarkę, także wbudowanych (`account`). Refresh tokeny są rotowane (każdy działa tylko raz).
+- **Kontenery** (lokalnie i na produkcji): `cap_drop: ALL` i `no-new-privileges`. Na produkcji dodatkowo limity pamięci i liczby procesów, system plików tylko do odczytu dla backendu i proxy oraz sprawdzanie stanu backendu.
+- **nginx na produkcji:** krótkie limity czasu (ochrona przed wolnymi klientami), najwyżej 50 jednoczesnych połączeń z jednego IP, w TLS 1.2 tylko szyfry AEAD. Żądania z nieznaną nazwą hosta są odrzucane, dla HTTPS już przy uzgadnianiu TLS.
+- **Backend:** waitress zamyka bezczynne połączenia po 30 s i przyjmuje najwyżej 100 połączeń naraz.
+
 ### Kopie zapasowe
 `deploy/backup.py` tworzy zaszyfrowaną kopię bazy opinii i bazy Keycloaka z sumami SHA-256 w manifeście. Szyfruje **kluczem publicznym** (RSA-4096 + losowy klucz Fernet dla każdej kopii, BIOD-33). Na serwerze jest tylko klucz publiczny, więc przejęcie serwera nie pozwala odczytać kopii. Klucz prywatny jest zaszyfrowany hasłem i przechowywany poza serwerem.
 ```

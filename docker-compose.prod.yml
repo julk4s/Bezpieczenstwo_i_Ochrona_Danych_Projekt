@@ -27,12 +27,15 @@ x-logging: &logging
 x-hardening: &hardening
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  pids_limit: 512          # utwardzenie: ochrona przed „fork bombą” i wyciekiem wątków
 
 services:
   postgres:
     image: postgres:17.12-alpine
     logging: *logging
     security_opt: ["no-new-privileges:true"]   # BIOD-37a (bez cap_drop: entrypoint zmienia właściciela danych)
+    mem_limit: 512m
+    pids_limit: 256
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
@@ -49,6 +52,7 @@ services:
     image: quay.io/keycloak/keycloak:26.8.4
     logging: *logging
     <<: *hardening
+    mem_limit: 1536m         # JVM Keycloaka bierze do 70% limitu na stertę
     command: ["start", "--import-realm"]
     environment:
       KC_DB: postgres
@@ -59,6 +63,8 @@ services:
       KC_HTTP_ENABLED: "true"        # HTTP tylko w sieci Dockera; na zewnątrz TLS na proxy
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      # Utwardzenie: bez impersonacji – administrator nie może zalogować się jako użytkownik
+      KC_FEATURES_DISABLED: impersonation
       # BIOD-37b: konto serwisowe kns-automation (KC_BOOTSTRAP_ADMIN_CLIENT_*) Keycloak tworzy tylko przy
       # pierwszym starcie – te zmienne dodaje plik deploy/bootstrap.yml, dołączany tylko wtedy.
       # Później sekret nie jest w zmiennych działającego kontenera Keycloaka (docker inspect).
@@ -120,6 +126,12 @@ services:
     <<: *hardening
     read_only: true                 # zapisywalne tylko: wolumen z bazą opinii i /tmp
     tmpfs: [/tmp]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       APP_URL: https://${APP_HOST:?Ustaw APP_HOST}
       KEYCLOAK_URL: https://${AUTH_HOST:?Ustaw AUTH_HOST}
@@ -148,6 +160,7 @@ services:
     read_only: true
     # zapisywalne: konfiguracja generowana z szablonu, pliki tymczasowe i PID nginx
     tmpfs: [/etc/nginx/conf.d, /var/cache/nginx, /var/run, /tmp]
+    mem_limit: 256m
     ports:
       - "${HTTP_PORT:-80}:8080"
       - "${HTTPS_PORT:-443}:8443"

@@ -137,6 +137,19 @@ while IFS=, read -r C_ID C_NAME C_DAG; do
     echo "Klient $C_NAME: logowanie hasłem w punkcie tokenów wyłączone."
   fi
 done
+# Utwardzenie: klienci publiczni z logowaniem przez przeglądarkę (np. wbudowany „account”)
+# muszą używać PKCE S256 – przechwycony kod autoryzacyjny jest bez code_verifier bezużyteczny.
+$K get clients -r "$APP_REALM" --fields id,clientId,publicClient,standardFlowEnabled --format csv --noquotes |
+while IFS=, read -r C_ID C_NAME C_PUBLIC C_STD; do
+  [ "$C_PUBLIC" = true ] && [ "$C_STD" = true ] || continue
+  if ! $K get "clients/$C_ID" -r "$APP_REALM" | grep -q '"pkce.code.challenge.method" : "S256"'; then
+    $K update "clients/$C_ID" -r "$APP_REALM" -s 'attributes."pkce.code.challenge.method"=S256'
+    echo "Klient $C_NAME: wymagane PKCE S256."
+  fi
+done
+# Utwardzenie: rotacja refresh tokenów – każdy refresh token działa tylko raz, ponowne użycie
+# (np. skradzionej kopii) unieważnia sesję.
+$K update "realms/$APP_REALM" -s revokeRefreshToken=true -s refreshTokenMaxReuse=0
 # BIOD-30: bez tokenów offline (ważnych 30 dni bez przeglądarki) – aplikacja ich nie używa.
 if $K get-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --fields name --format csv --noquotes | grep -qx offline_access; then
   $K remove-roles -r "$APP_REALM" --rname "default-roles-$APP_REALM" --rolename offline_access
